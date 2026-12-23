@@ -1,6 +1,6 @@
 [package]
 name = "reemaker"
-version = "7.1.0"
+version = "7.2.0"
 edition = "2021"
 license = "GPL-3.0-only"
 description = "Assistant de foliotage de procédure d'essai"
@@ -38,6 +38,8 @@ pdf-images = { path = "modules/images" }
 pdf-repair = { path = "modules/repair" }
 pdftk-core = { path = "modules/core" }
 rfd = "0.15"
+serde_json = "1"
+sha2 = "0.11"
 subsetter = { version = "0.2", default-features = false }
 ttf-parser = "0.25"
 unicode-normalization = "0.1"
@@ -52,6 +54,7 @@ eframe = { version = "0.33", default-features = false, features = ["glow", "defa
 # Windows : DirectX 12 ou Vulkan prend le relais quand OpenGL manque.
 [target.'cfg(windows)'.dependencies]
 eframe = { version = "0.33", default-features = false, features = ["glow", "wgpu", "default_fonts"] }
+windows-sys = { version = "0.61", features = ["Win32_Networking_WinInet"] }
 wgpu = { version = "27", default-features = false, features = ["std", "wgsl", "dx12", "vulkan"] }
 
 [build-dependencies]

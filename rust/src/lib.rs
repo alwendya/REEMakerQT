@@ -6,6 +6,7 @@
 pub mod canvas;
 pub mod config;
 mod largeurs14;
+pub mod maj;
 pub mod modele;
 pub mod outils;
 pub mod ouverture;

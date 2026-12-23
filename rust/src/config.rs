@@ -237,6 +237,12 @@ pub struct Config {
     pub texte_annule: String,
     pub ouvrir_apres: bool,
     pub reparer: bool,
+    pub chercher_maj: bool,
+    pub preversions: bool,
+    /// Jour de la dernière recherche de mise à jour réussie.
+    pub jour_maj: String,
+    /// Version de REEMaker au dernier lancement, vide avant la 7.2.0.
+    pub version: String,
     /// Dernière page de garde choisie dans chaque mode (nom du fichier).
     pub garde_script: String,
     pub garde_pdf: String,
@@ -273,6 +279,10 @@ impl Config {
             texte_annule: t("FolioAnnule", "Folio annulé"),
             ouvrir_apres: b("OuvrirApres", true),
             reparer: b("Reparer", true),
+            chercher_maj: b("ChercherMiseAJour", true),
+            preversions: b("Preversions", false),
+            jour_maj: t("DerniereRecherche", ""),
+            version: t("VersionRust", ""),
             garde_script: t("PDGutilise", ""),
             garde_pdf: t("PDGpdf", ""),
             ini,
@@ -294,6 +304,10 @@ impl Config {
             ("FolioAnnule".into(), self.texte_annule.clone()),
             ("OuvrirApres".into(), b(self.ouvrir_apres)),
             ("Reparer".into(), b(self.reparer)),
+            ("ChercherMiseAJour".into(), b(self.chercher_maj)),
+            ("Preversions".into(), b(self.preversions)),
+            ("DerniereRecherche".into(), self.jour_maj.clone()),
+            ("VersionRust".into(), self.version.clone()),
             ("PDGutilise".into(), self.garde_script.clone()),
             ("PDGpdf".into(), self.garde_pdf.clone()),
         ];

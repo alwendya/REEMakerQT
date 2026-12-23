@@ -3129,7 +3129,7 @@ dependencies = [
 
 [[package]]
 name = "reemaker"
-version = "7.1.0"
+version = "7.2.0"
 dependencies = [
  "ab_glyph",
  "anyhow",
@@ -3149,12 +3149,15 @@ dependencies = [
  "pdftk-core",
  "regex",
  "rfd",
+ "serde_json",
  "sha1",
+ "sha2",
  "subsetter",
  "ttf-parser",
  "unicode-normalization",
  "unicode-segmentation",
  "wgpu",
+ "windows-sys 0.61.2",
  "winresource",
 ]
 
