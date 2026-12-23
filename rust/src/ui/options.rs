@@ -16,6 +16,7 @@ fn couleur(ui: &mut Ui, c: &mut Couleur) {
 impl App {
     pub fn page_options(&mut self, ui: &mut Ui) {
         let mut dossier = false;
+        let mut chercher = false;
         theme::deux_colonnes(ui, |g, d| {
             let c = &mut self.cfg;
             theme::carte(g, |ui| {
@@ -51,6 +52,14 @@ impl App {
                 ui.add_space(6.0);
                 theme::aide(ui, &format!("Réglages et modèles : {}", self.dossiers.racine.display()));
                 dossier = ui.button("Ouvrir ce dossier").clicked();
+                ui.add_space(12.0);
+                theme::titre(ui, "Mises à jour");
+                ui.checkbox(&mut c.chercher_maj, "Chercher une mise à jour au démarrage");
+                ui.checkbox(&mut c.preversions, "Proposer aussi les préversions, encore à l'essai");
+                ui.horizontal(|ui| {
+                    chercher = ui.button("Chercher maintenant").clicked();
+                    ui.label(RichText::new(format!("Version installée : {}", crate::VERSION)).color(theme::GRIS));
+                });
             });
             theme::carte(d, |ui| {
                 ui.set_min_size(ui.available_size());
@@ -72,6 +81,9 @@ impl App {
         });
         if dossier {
             ouvrir(&self.dossiers.racine);
+        }
+        if chercher {
+            self.chercher_maj(ui.ctx());
         }
     }
 

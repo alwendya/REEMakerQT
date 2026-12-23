@@ -57,6 +57,17 @@ Ce contrôle se désactive dans les options.
 Les fichiers Office, les photos HEIC et les PDF qui demandent un mot de passe à l'ouverture ne sont
 pas pris en charge.
 
+## Mises à jour
+
+Au premier démarrage de la journée, REEMaker cherche sur GitHub une version Rust plus récente. Sans réseau, il continue
+sans rien dire. Si vous acceptez la mise à jour, il télécharge le nouvel exe, contrôle son empreinte
+SHA-256, le met à la place de l'ancien et propose de redémarrer. Les réglages et les modèles ne
+bougent pas. Tout échec laisse l'exe en place.
+
+Dans les options, vous pouvez couper cette recherche, la lancer à la main ou accepter aussi les
+préversions. Si REEMaker n'a pas le droit d'écrire dans son dossier, il renvoie vers la page de la
+version. La recherche suit le proxy et les certificats réglés dans Windows.
+
 ## Page de garde PDF à texte dynamique
 
 1. Écrivez la page dans Word ou LibreOffice. `Page de garde simple (source Word).docx`, dans
@@ -99,7 +110,7 @@ l'éditeur ; les quatre scripts d'origine sont livrés sous les deux formes.
 - Les textes multilignes des scripts passent à la ligne avant d'être réduits.
 - Les lignes de script non comprises sont signalées.
 - La taille maximale des images ne concerne que le JPEG.
-- La recherche de mise à jour n'est pas reprise : elle aurait proposé la version Qt.
+- La mise à jour ne propose que des versions Rust, et la version Qt ne propose pas la version Rust.
 
 ## Compiler
 
@@ -119,8 +130,22 @@ Les tests des modules se lancent avec `cargo test --workspace`. Depuis Linux, av
 | `src/outils.rs`, `texte.rs` | outils |
 | `src/ouverture.rs` | contrôle et réparation à l'ouverture |
 | `modules/` | bibliothèques reprises de PDF Toolkit, voir `modules/README.md` |
+| `src/maj.rs` | recherche, contrôle et installation des mises à jour |
 | `src/config.rs` | réglages et dossiers |
 | `src/ui/` | interface (egui) |
+
+### Publier une version
+
+1. Changer `version` dans `Cargo.toml`, compiler, puis créer une release GitHub.
+2. Tag : `0-rust-` suivi de la version, par exemple `0-rust-7.3.0`. Ce préfixe est obligatoire :
+   REEMaker Rust ne lit que ces tags, et la version Qt, qui lit le premier tag du dépôt, ne les voit pas.
+3. Joindre `REEMaker.exe` et `LICENCES-TIERS.txt`, sous ces noms exacts.
+
+Une release cochée « pre-release » n'est proposée qu'à ceux qui ont accepté les préversions.
+Décocher la case la propose à tous.
+
+Pour essayer la mise à jour sans publier, compiler avec `REEMAKER_ESSAI_RELEASES` réglée sur
+l'adresse d'un serveur local qui imite la réponse de GitHub. L'exe publié se compile sans elle.
 
 Pour essayer le foliotage sur vos propres procédures :
 `REEMAKER_ESSAIS=dossier cargo test documents_reels -- --nocapture`. Les résultats vont dans

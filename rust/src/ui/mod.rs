@@ -4,6 +4,7 @@ mod apercu;
 mod editeur;
 mod foliotage;
 mod images;
+mod maj;
 mod options;
 mod outils_pdf;
 mod renommage;
@@ -93,6 +94,7 @@ pub struct App {
     texte: texte::Etat,
     images: images::Etat,
     renommage: renommage::Etat,
+    maj: maj::Etat,
     fermer: bool,
 }
 
@@ -112,10 +114,12 @@ impl App {
             texte: texte::Etat::default(),
             images: images::Etat::default(),
             renommage: renommage::Etat::new(dossiers.racine.join("renommage")),
+            maj: maj::Etat::default(),
             fermer: false,
             dossiers,
         };
         app.relire_modeles();
+        app.demarrer_maj(&cc.egui_ctx);
         if let Some(p) = fichiers.first() {
             app.ouvrir_procedure(&cc.egui_ctx, p);
         }
@@ -235,7 +239,7 @@ impl App {
         }
         let Some(m) = self.messages.first() else { return };
         let mut choix = None;
-        let r = egui::Modal::new("message".into()).show(ctx, |ui| {
+        let r = egui::Modal::new(egui::Id::new(("message", &m.titre))).show(ctx, |ui| {
             ui.set_width(440.0);
             ui.label(theme::gras(&m.titre, 18.0).color(if m.erreur { theme::ROUGE } else { theme::BLEU }));
             ui.add_space(8.0);
@@ -290,6 +294,7 @@ impl App {
                         self.changer_mode();
                     }
                     ui.label(RichText::new("Mode").color(theme::CLAIR));
+                    self.rappel_maj(ui);
                 });
             });
         });
@@ -345,6 +350,7 @@ impl App {
 impl eframe::App for App {
     fn update(&mut self, ctx: &Context, _: &mut eframe::Frame) {
         self.suivre_tache(ctx);
+        self.suivre_maj();
         self.fichiers_deposes(ctx);
         self.barre(ctx);
         egui::CentralPanel::default().frame(theme::cadre_centre()).show(ctx, |ui| match self.onglet {
@@ -362,14 +368,20 @@ impl eframe::App for App {
             self.sauver_config();
             if self.editeur.modifie && !self.fermer {
                 ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-                self.confirmer("Quitter REEMaker ?", "Le script ouvert dans l'éditeur a été modifié et n'est pas enregistré.", "Quitter sans enregistrer", |app, ctx| {
+                let relancer = self.maj.relancer.take();
+                self.confirmer("Quitter REEMaker ?", "Le script ouvert dans l'éditeur a été modifié et n'est pas enregistré.", "Quitter sans enregistrer", move |app, ctx| {
                     app.fermer = true;
+                    app.maj.relancer = relancer;
                     ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                 });
             }
         } else if !ctx.input(|i| i.pointer.any_down()) && ctx.memory(|m| m.focused().is_none()) {
             self.sauver_config();
         }
+    }
+
+    fn on_exit(&mut self, _: Option<&eframe::glow::Context>) {
+        self.relancer_apres_maj();
     }
 }
 
