@@ -1,0 +1,22 @@
+[package]
+name = "pdf-images"
+version = "0.1.5"
+authors = ["alwendya"]
+license = "GPL-3.0-or-later"
+edition = "2024"
+rust-version = "1.92"
+publish = false
+description = "Export des pages d'un PDF en images et recompression des images d'un PDF"
+
+[dependencies]
+fast_image_resize = "6.2"
+flate2 = "1.1.11"
+fontdb = "0.24.0"
+hayro = "0.10"
+hayro-jpeg2000 = "0.6"
+jpeg-encoder = "0.7.1"
+lopdf = "0.48"
+png = "0.18"
+rayon = "1.12"
+thiserror = "2.0"
+zune-jpeg = "0.5.17"

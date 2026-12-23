@@ -25,7 +25,8 @@ struct Ouvert {
     nb: usize,
     vignettes: Vignettes,
     grandes: Vignettes,
-    repare: bool,
+    /// Dégâts constatés à l'ouverture.
+    remarque: Option<String>,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -150,13 +151,10 @@ impl App {
             0,
             move |_| {
                 let octets = std::fs::read(&p).with_context(|| format!("lecture de {}", p.display()))?;
-                let (doc, repare) = match pdf::charger_memoire(&octets, false) {
-                    Ok(d) => (d, false),
-                    Err(e) if reparer => (crate::outils::reparer(&octets).map_err(|_| e)?, true),
-                    Err(e) => return Err(e),
-                };
-                let infos = pdf::informations(&doc, octets.len());
-                let octets = Arc::new(if repare { pdf::octets(&mut doc.clone())? } else { octets });
+                let taille = octets.len();
+                let o = crate::ouverture::ouvrir(octets, reparer)?;
+                let infos = pdf::informations(&o.doc, taille);
+                let (doc, octets, remarque) = (o.doc, Arc::new(o.octets), o.remarque);
                 Ok(Ouvert {
                     chemin: p,
                     nb: doc.get_pages().len(),
@@ -164,7 +162,7 @@ impl App {
                     vignettes: Vignettes::new(&c, octets.clone(), 230.0),
                     grandes: Vignettes::new(&c, octets, 1100.0),
                     doc: Arc::new(doc),
-                    repare,
+                    remarque,
                 })
             },
             |app, _, o| {
@@ -313,9 +311,11 @@ impl App {
                             ui.end_row();
                         }
                     });
-                    if o.repare {
+                    if let Some(r) = &o.remarque {
                         ui.add_space(6.0);
-                        ui.colored_label(theme::ORANGE, "Ce PDF était abîmé : il a été réparé à l'ouverture.");
+                        egui::ScrollArea::vertical().id_salt("remarque").max_height(170.0).show(ui, |ui| {
+                            ui.add(egui::Label::new(RichText::new(r).color(theme::ORANGE)).wrap());
+                        });
                     }
                     ui.add_space(10.0);
                     choisir = ui.button("Choisir un autre PDF...").clicked();

@@ -47,7 +47,7 @@ impl App {
                 ui.add_space(12.0);
                 theme::titre(ui, "Fichiers");
                 ui.checkbox(&mut c.ouvrir_apres, "Ouvrir les documents après la génération");
-                ui.checkbox(&mut c.reparer, "Réparer les PDF abîmés à l'ouverture");
+                ui.checkbox(&mut c.reparer, "Contrôler et réparer les PDF abîmés à l'ouverture");
                 ui.add_space(6.0);
                 theme::aide(ui, &format!("Réglages et modèles : {}", self.dossiers.racine.display()));
                 dossier = ui.button("Ouvrir ce dossier").clicked();

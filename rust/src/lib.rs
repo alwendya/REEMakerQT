@@ -8,6 +8,7 @@ pub mod config;
 mod largeurs14;
 pub mod modele;
 pub mod outils;
+pub mod ouverture;
 pub mod pdf;
 pub mod polices;
 pub mod rendu;
