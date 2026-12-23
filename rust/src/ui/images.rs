@@ -103,6 +103,76 @@ impl App {
     fn traiter_images(&mut self, ctx: &egui::Context) {
         let e = &self.images;
         let (t, f, Some(d)) = (e.t.clone(), e.fichiers.clone(), e.dossier.clone()) else { return };
+        if t.retouche() {
+            self.retoucher_images(ctx, t, f, d);
+        } else {
+            self.convertir_images(ctx, t, f, d);
+        }
+    }
+
+    /// Conversion et redimensionnement, par le module repris de PDF Toolkit.
+    fn convertir_images(&mut self, ctx: &egui::Context, t: Traitement, f: Vec<PathBuf>, d: PathBuf) {
+        use batch_images::{collect, inspect, plan, run, Control, Outcome, Progress};
+        let reglages = t.reglages_lot(&d);
+        self.lancer(
+            ctx,
+            "Lecture des images",
+            f.len(),
+            move |s| {
+                let suivi = |p: Progress| s.avancer_sur(p.done, p.total);
+                let trouve = collect(&f, false);
+                let sources = inspect(&trouve.inputs, &Control { cancel: Some(s.arret()), progress: Some(&suivi) })?;
+                let perdus: Vec<String> = trouve.errors.iter().map(|(p, e)| format!("{} : {e}", nom(p))).collect();
+                Ok((plan(&sources, &reglages)?, perdus))
+            },
+            move |app, ctx, (prevu, perdus)| {
+                let cibles: Vec<PathBuf> = prevu.ready().flat_map(|i| i.outputs.clone()).collect();
+                app.confirmer_ecrasement(ctx, &cibles, move |app, ctx| {
+                    app.lancer(
+                        ctx,
+                        "Traitement des images",
+                        prevu.items.len(),
+                        move |s| {
+                            let suivi = |p: Progress| s.avancer_sur(p.done, p.total);
+                            Ok(run(&prevu, &Control { cancel: Some(s.arret()), progress: Some(&suivi) }))
+                        },
+                        move |app, _, r| {
+                            let (mut echecs, mut notes) = (perdus, Vec::new());
+                            for x in &r.files {
+                                match &x.outcome {
+                                    Outcome::Failed(e) => echecs.push(format!("{} : {e}", nom(&x.source))),
+                                    Outcome::Skipped(e) => notes.push(format!("{} : {e}", nom(&x.source))),
+                                    Outcome::Cancelled => notes.push(format!("{} : non traitée", nom(&x.source))),
+                                    Outcome::Done => notes.extend(x.notes.iter().map(|n| format!("{} : {n}", nom(&x.source)))),
+                                }
+                            }
+                            let gps = r.done().filter(|x| x.gps).count();
+                            if gps > 0 {
+                                notes.push(format!("{gps} image(s) contiennent la position GPS de la prise de vue."));
+                            }
+                            app.bilan_images(r.done().count(), &echecs, &notes, d);
+                        },
+                    );
+                });
+            },
+        );
+    }
+
+    fn bilan_images(&mut self, ok: usize, echecs: &[String], notes: &[String], dossier: PathBuf) {
+        let mut t = format!("{ok} image(s) enregistrée(s).");
+        if !echecs.is_empty() {
+            t += &format!("\n\n{} en échec :\n{}", echecs.len(), echecs.join("\n"));
+        }
+        if !notes.is_empty() {
+            t += &format!("\n\nRemarques :\n{}", notes.join("\n"));
+        }
+        self.informer("Images traitées", t);
+        if let Some(m) = self.messages.last_mut() {
+            m.boutons = vec![("Ouvrir le dossier".into(), Box::new(move |_, _| ouvrir(&dossier))), ("Fermer".into(), Box::new(|_, _| {}))];
+        }
+    }
+
+    fn retoucher_images(&mut self, ctx: &egui::Context, t: Traitement, f: Vec<PathBuf>, d: PathBuf) {
         let cibles: Vec<PathBuf> = f.iter().enumerate().map(|(i, p)| d.join(t.nom(p, i))).collect();
         let uniques: std::collections::HashSet<String> = cibles.iter().map(|c| c.to_string_lossy().to_lowercase()).collect();
         if uniques.len() < cibles.len() {
@@ -127,12 +197,7 @@ impl App {
                     Ok((f.len(), echecs))
                 },
                 move |app, _, (n, echecs)| {
-                    let ok = n - echecs.len();
-                    let bilan = if echecs.is_empty() { format!("{ok} image(s) enregistrée(s).") } else { format!("{ok} image(s) enregistrée(s), {} en échec :\n\n{}", echecs.len(), echecs.join("\n")) };
-                    app.informer("Images traitées", bilan);
-                    if let Some(m) = app.messages.last_mut() {
-                        m.boutons = vec![("Ouvrir le dossier".into(), Box::new(move |_, _| ouvrir(&d2))), ("Fermer".into(), Box::new(|_, _| {}))];
-                    }
+                    app.bilan_images(n - echecs.len(), &echecs, &[], d2);
                 },
             );
         });
@@ -213,13 +278,13 @@ fn reglages(ui: &mut Ui, e: &mut Etat) {
             }
         });
     });
-    if matches!(t.format, None | Some(Format::Jpeg)) {
+    if matches!(t.format, None | Some(Format::Jpeg) | Some(Format::Webp)) {
         ui.horizontal(|ui| {
-            ui.label("JPEG");
+            ui.label("JPEG et WebP");
             if ui.radio(matches!(t.poids, Poids::Qualite(_)), "Qualité").clicked() {
                 t.poids = Poids::Qualite(90);
             }
-            if ui.radio(matches!(t.poids, Poids::Maximum(_)), "Taille maximale").clicked() {
+            if ui.radio(matches!(t.poids, Poids::Maximum(_)), "Taille maximale (JPEG)").clicked() {
                 t.poids = Poids::Maximum(500);
             }
             match &mut t.poids {
@@ -227,6 +292,11 @@ fn reglages(ui: &mut Ui, e: &mut Etat) {
                 Poids::Maximum(k) => ui.add(egui::DragValue::new(k).range(5..=100_000).suffix(" Ko")),
             };
         });
+    }
+    if t.retouche() {
+        theme::aide(ui, "Avec une rotation, un miroir, un filigrane ou une taille maximale, les données EXIF et le profil de couleurs sont perdus, le WebP est enregistré sans perte, et seule la première page d'un TIFF ou image d'un GIF est reprise.");
+    } else {
+        ui.checkbox(&mut t.garder_exif, "Garder les données des photos (date, appareil, position GPS)");
     }
     ui.checkbox(&mut e.numeroter, "Remplacer le nom par un numéro");
     if e.numeroter {

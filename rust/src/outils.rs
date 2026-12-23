@@ -1,49 +1,36 @@
-//! Outils : fusion, réparation, extraction, conversion en images et
-//! traitement d'images par lot.
+//! Outils : fusion, réparation, découpage, allègement, conversion en images et
+//! traitement d'images par lot. Le gros du travail est fait par les modules
+//! repris de PDF Toolkit.
 
-use crate::canvas::{ajouter_image, Canvas, Couleur, Rect};
+use crate::canvas::Couleur;
+use crate::ouverture;
 use crate::pdf::{self, attribut};
-use crate::polices::{JeuPolices, Police};
+use crate::polices::Police;
 use ab_glyph::{point, Font, FontRef, PxScale, ScaleFont};
 use anyhow::{anyhow, bail, Context, Result};
 use image::codecs::{jpeg::JpegEncoder, png::PngEncoder};
 use image::{DynamicImage, ExtendedColorType, ImageDecoder, ImageEncoder, ImageReader, Rgba, RgbaImage};
-use lopdf::{dictionary, Dictionary, Document, Object, ObjectId, Stream};
+use lopdf::{Dictionary, Document, Object, ObjectId};
+use pdf_images::{Control, ExportOptions, OptimizeSettings, Optimizer, PageRenderer};
+use pdftk_core::{ranges, ImageLayout, OpenOptions, Options, OutputPart, PageRef, Source, SplitMode};
 use std::collections::{BTreeMap, HashSet};
 use std::io::Cursor;
 use std::path::{Path, PathBuf};
 
-pub const EXTENSIONS_IMAGE: [&str; 7] = ["jpg", "jpeg", "png", "bmp", "tif", "tiff", "webp"];
+pub const EXTENSIONS_IMAGE: [&str; 8] = ["jpg", "jpeg", "png", "bmp", "gif", "tif", "tiff", "webp"];
 
 pub fn est_image(p: &Path) -> bool {
     p.extension().is_some_and(|e| EXTENSIONS_IMAGE.contains(&e.to_string_lossy().to_lowercase().as_str()))
 }
 
-/// Lit une liste de pages comme `1-3, 5, 8-` ; vide : toutes. Les pages sont
-/// rendues à partir de 1, dans l'ordre demandé.
+/// Lit une liste de pages comme `1-3, 5, 8-fin` ou `paires` ; vide : toutes. Les
+/// pages sont rendues à partir de 1, dans l'ordre demandé.
 pub fn liste_pages(t: &str, nb: usize) -> Result<Vec<usize>> {
-    if t.trim().is_empty() {
+    let t: Vec<&str> = t.split([',', ';']).map(str::trim).filter(|p| !p.is_empty()).collect();
+    if t.is_empty() {
         return Ok((1..=nb).collect());
     }
-    let mut v = Vec::new();
-    for p in t.split([',', ';']).map(str::trim).filter(|p| !p.is_empty()) {
-        let lire = |s: &str, d: usize| -> Result<usize> {
-            let s = s.trim();
-            let n = if s.is_empty() { d } else { s.parse().map_err(|_| anyhow!("« {p} » n'est pas une page"))? };
-            if n < 1 || n > nb {
-                bail!("la page {n} n'existe pas (le document en compte {nb})");
-            }
-            Ok(n)
-        };
-        match p.split_once('-') {
-            Some((a, b)) => {
-                let (a, b) = (lire(a, 1)?, lire(b, nb)?);
-                if a <= b { v.extend(a..=b) } else { v.extend((b..=a).rev()) }
-            }
-            None => v.push(lire(p, 0)?),
-        }
-    }
-    Ok(v)
+    Ok(ranges::parse(&t.join(","), nb as u32)?.into_iter().map(|p| p as usize + 1).collect())
 }
 
 /// Nouveau document avec les pages demandées (à partir de 1), sans les objets
@@ -149,79 +136,100 @@ pub struct EntreeFusion {
 
 #[derive(Clone, Debug)]
 pub struct OptionsFusion {
-    /// Agrandit ou réduit les images aux dimensions d'une page A4.
+    /// Place les images sur des pages A4 ; sinon la page prend leur taille.
     pub adapter_a4: bool,
-    /// Recompresse les images ajoutées en JPEG (qualité 70).
+    /// Recompresse les images du document obtenu.
     pub alleger: bool,
 }
 
-pub fn fusionner(entrees: &[EntreeFusion], o: &OptionsFusion, suivi: &dyn Fn(usize) -> bool) -> Result<Document> {
+/// Ouvre un PDF pour en reprendre des pages, réparé au besoin.
+fn source(nom: &str, octets: Vec<u8>, image_layout: ImageLayout) -> Result<Source> {
+    let mut remarque = None;
+    let pdf_ = octets[..octets.len().min(1024)].windows(5).any(|w| w == b"%PDF-");
+    let octets = if pdf_ || !est_image(Path::new(nom)) {
+        let o = ouverture::ouvrir(octets, true)?;
+        remarque = o.remarque;
+        o.octets
+    } else {
+        octets
+    };
+    let mut s = Source::from_bytes(nom.into(), octets, &OpenOptions { password: None, image_layout })?;
+    if let Some(r) = remarque {
+        s.warnings = vec![r];
+    }
+    Ok(s)
+}
+
+fn ajouter_remarques(tous: &mut Vec<String>, nouvelles: impl IntoIterator<Item = String>) {
+    for r in nouvelles {
+        if !tous.contains(&r) {
+            tous.push(r);
+        }
+    }
+}
+
+/// Réunit des PDF et des images dans `sortie`, en gardant liens, signets et
+/// formulaires. Rend ce qui n'a pas pu être conservé.
+pub fn fusionner(entrees: &[EntreeFusion], o: &OptionsFusion, sortie: &Path, suivi: &dyn Fn(usize) -> bool) -> Result<Vec<String>> {
     if entrees.is_empty() {
         bail!("ajoutez au moins un document");
     }
-    let mut dest = pdf::vide();
-    let mut toutes = Vec::new();
+    let image_layout = if o.adapter_a4 { ImageLayout::A4 } else { ImageLayout::Native };
+    let (mut sources, mut pages, mut remarques) = (Vec::new(), Vec::new(), Vec::new());
     for (i, e) in entrees.iter().enumerate() {
         if !suivi(i) {
             bail!("opération abandonnée");
         }
         let nom = e.chemin.file_name().unwrap_or_default().to_string_lossy().into_owned();
-        if est_image(&e.chemin) {
-            toutes.push(page_image(&mut dest, &std::fs::read(&e.chemin).with_context(|| nom.clone())?, o).with_context(|| nom)?);
-        } else {
-            let src = pdf::charger(&e.chemin).with_context(|| nom.clone())?;
-            let l = liste_pages(&e.pages, src.get_pages().len()).with_context(|| nom.clone())?;
-            let src = extraire_pages(&src, &l).with_context(|| nom)?;
-            toutes.extend(pdf::importer_pages(&mut dest, src)?);
-        }
+        let s = std::fs::read(&e.chemin).map_err(Into::into).and_then(|v| source(&nom, v, image_layout)).with_context(|| nom.clone())?;
+        let l = liste_pages(&e.pages, s.page_count() as usize).with_context(|| nom.clone())?;
+        pages.extend(l.iter().map(|p| PageRef::new(i, *p as u32 - 1)));
+        ajouter_remarques(&mut remarques, s.warnings.iter().map(|r| format!("{nom} : {r}")));
+        sources.push(s);
     }
-    pdf::accrocher_pages(&mut dest, &toutes, false)?;
-    Ok(dest)
+    let mut r = pdftk_core::assemble(&sources.iter().collect::<Vec<_>>(), &pages, &Options::default())?;
+    ajouter_remarques(&mut remarques, r.warnings);
+    if !suivi(entrees.len()) {
+        bail!("opération abandonnée");
+    }
+    if o.alleger {
+        preparer_allegement(pdf::octets(&mut r.doc)?, true)?.write(&OptimizeSettings::balanced(), sortie, &Control::default())?;
+    } else {
+        pdftk_core::save_atomic(&mut r.doc, sortie)?;
+    }
+    Ok(remarques)
+}
+
+/// Pourquoi l'allègement d'un document demande un accord.
+pub fn accord_requis(e: &anyhow::Error) -> Option<&'static str> {
+    match e.downcast_ref::<pdf_images::Error>()? {
+        pdf_images::Error::WouldBreakSignature => Some("Ce document porte une signature électronique, que l'allègement rendra invalide dans la copie."),
+        pdf_images::Error::WouldRemoveProtection => Some("Ce document est protégé. La copie allégée ne le sera plus."),
+        _ => None,
+    }
+}
+
+/// Ouvre un PDF pour l'alléger, réparé au besoin. `accord` : continuer même si
+/// la copie perd sa signature ou sa protection.
+pub fn preparer_allegement(octets: Vec<u8>, accord: bool) -> Result<Optimizer> {
+    let octets = ouverture::ouvrir(octets, true)?.octets;
+    Ok(Optimizer::from_bytes(octets, &pdf_images::OpenOptions { password: None, allow_unprotected: accord, allow_signed: accord, allow_damaged: true })?)
 }
 
 /// Ouvre une image et la redresse selon son orientation EXIF.
-pub fn ouvrir_image(octets: &[u8]) -> Result<(DynamicImage, bool)> {
+pub fn ouvrir_image(octets: &[u8]) -> Result<DynamicImage> {
     let mut lecteur = ImageReader::new(Cursor::new(octets)).with_guessed_format()?;
     lecteur.no_limits();
     let mut dec = lecteur.into_decoder().map_err(|e| anyhow!("image illisible : {e}"))?;
     let sens = dec.orientation().unwrap_or(image::metadata::Orientation::NoTransforms);
     let mut img = DynamicImage::from_decoder(dec).map_err(|e| anyhow!("image illisible : {e}"))?;
     img.apply_orientation(sens);
-    Ok((img, sens != image::metadata::Orientation::NoTransforms))
+    Ok(img)
 }
 
-fn page_image(doc: &mut Document, octets: &[u8], o: &OptionsFusion) -> Result<ObjectId> {
-    let (img, redressee) = ouvrir_image(octets)?;
-    let donnees = if o.alleger || redressee {
-        encoder(&aplatir(&img), Format::Jpeg, if o.alleger { 70 } else { 92 })?
-    } else {
-        octets.to_vec()
-    };
-    let (id, l, h) = ajouter_image(doc, &donnees)?;
-    let (mut l, mut h) = (l as f64, h as f64);
-    let (al, ah) = if h > l { (595.0, 842.0) } else { (842.0, 595.0) };
-    let k = if o.adapter_a4 { (al / l).min(ah / h) } else { (14400.0 / l.max(h)).min(1.0) };
-    (l, h) = (l * k, h * k);
-    let mut cv = Canvas::default();
-    cv.image(id, Rect::new(0.0, 0.0, l, h));
-    let res = cv.ressources(&JeuPolices::nouveau());
-    let contenu = doc.add_object(Stream::new(dictionary! {}, cv.contenu.into_bytes()));
-    Ok(doc.add_object(dictionary! {
-        "Type" => "Page", "Resources" => res, "Contents" => contenu,
-        "MediaBox" => vec![0.into(), 0.into(), Object::Real(l), Object::Real(h)],
-    }))
-}
-
-/// Reconstruit un PDF abîmé : la table des références est refaite à partir des
-/// objets présents, les objets inutiles sont retirés et les flux compressés.
-pub fn reparer(octets: &[u8]) -> Result<Document> {
-    let mut doc = pdf::charger_memoire(octets, true).or_else(|_| pdf::charger_memoire(octets, false))?;
-    let pages: Vec<ObjectId> = doc.get_pages().into_values().filter(|p| doc.get_dictionary(*p).is_ok()).collect();
-    if pages.is_empty() {
-        bail!("aucune page n'a pu être récupérée");
-    }
-    doc.compress();
-    Ok(doc)
+/// Répare un PDF, polices comprises, vers un nouveau fichier. Rend le bilan.
+pub fn reparer(source: &Path, sortie: &Path) -> Result<String> {
+    Ok(ouverture::bilan(&pdf_repair::repair_file(source, sortie, true)?))
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -230,17 +238,19 @@ pub enum Format {
     Png,
     Tiff,
     Bmp,
+    Gif,
     Webp,
 }
 
 impl Format {
-    pub const TOUS: [Format; 5] = [Format::Jpeg, Format::Png, Format::Tiff, Format::Bmp, Format::Webp];
+    pub const TOUS: [Format; 6] = [Format::Jpeg, Format::Png, Format::Tiff, Format::Bmp, Format::Gif, Format::Webp];
     pub fn extension(self) -> &'static str {
         match self {
             Format::Jpeg => "jpg",
             Format::Png => "png",
             Format::Tiff => "tif",
             Format::Bmp => "bmp",
+            Format::Gif => "gif",
             Format::Webp => "webp",
         }
     }
@@ -250,7 +260,8 @@ impl Format {
             Format::Png => "PNG",
             Format::Tiff => "TIFF",
             Format::Bmp => "BMP",
-            Format::Webp => "WebP (sans perte)",
+            Format::Gif => "GIF",
+            Format::Webp => "WebP",
         }
     }
     pub fn depuis(p: &Path) -> Option<Format> {
@@ -259,6 +270,7 @@ impl Format {
             "png" => Format::Png,
             "tif" | "tiff" => Format::Tiff,
             "bmp" => Format::Bmp,
+            "gif" => Format::Gif,
             "webp" => Format::Webp,
             _ => return None,
         })
@@ -286,12 +298,12 @@ pub fn encoder(img: &DynamicImage, f: Format, qualite: u8) -> Result<Vec<u8>> {
             let i = if img.color().has_alpha() { DynamicImage::ImageRgba8(img.to_rgba8()) } else { DynamicImage::ImageRgb8(img.to_rgb8()) };
             i.write_with_encoder(PngEncoder::new(&mut v))?;
         }
-        Format::Tiff | Format::Bmp | Format::Webp => {
+        Format::Tiff | Format::Bmp | Format::Gif | Format::Webp => {
             let i = match f {
-                Format::Webp => DynamicImage::ImageRgba8(img.to_rgba8()),
+                Format::Webp | Format::Gif => DynamicImage::ImageRgba8(img.to_rgba8()),
                 _ => DynamicImage::ImageRgb8(aplatir(img).to_rgb8()),
             };
-            let g = match f { Format::Tiff => image::ImageFormat::Tiff, Format::Bmp => image::ImageFormat::Bmp, _ => image::ImageFormat::WebP };
+            let g = match f { Format::Tiff => image::ImageFormat::Tiff, Format::Bmp => image::ImageFormat::Bmp, Format::Gif => image::ImageFormat::Gif, _ => image::ImageFormat::WebP };
             i.write_to(&mut Cursor::new(&mut v), g)?;
         }
     }
@@ -327,43 +339,68 @@ fn jpeg_limite(img: &DynamicImage, max: usize) -> Result<Vec<u8>> {
 /// Convertit des pages (à partir de 1) en images `nom_0001.jpg`...
 #[allow(clippy::too_many_arguments)]
 pub fn pdf_en_images(octets: Vec<u8>, pages: &[usize], dpi: f32, f: Format, dossier: &Path, nom: &str, suivi: &dyn Fn(usize) -> bool) -> Result<usize> {
-    let mut n = 0;
-    let mut erreur = None;
-    crate::rendu::pages(octets, pages.iter().map(|p| p - 1), |_, _| dpi / 72.0, |i, img| {
-        let chemin = dossier.join(format!("{nom}_{:04}.{}", i + 1, f.extension()));
-        if let Err(e) = encoder(&DynamicImage::ImageRgb8(DynamicImage::ImageRgba8(img).to_rgb8()), f, 90).and_then(|o| std::fs::write(&chemin, o).with_context(|| chemin.display().to_string())) {
-            erreur = Some(e);
-            return false;
+    let octets = ouverture::ouvrir(octets, true)?.octets;
+    let rendu = PageRenderer::from_bytes(octets, None)?;
+    let format = if f == Format::Jpeg { pdf_images::ImageFormat::Jpeg { quality: 90 } } else { pdf_images::ImageFormat::Png { transparent: false } };
+    let o = ExportOptions { dpi, format, annotations: true };
+    for (n, p) in pages.iter().enumerate() {
+        if !suivi(n) {
+            bail!("opération abandonnée après {n} page(s)");
         }
-        n += 1;
-        suivi(n)
-    })?;
-    match erreur {
-        Some(e) => Err(e),
-        None if n < pages.len() => bail!("opération abandonnée après {n} page(s)"),
-        None => Ok(n),
+        let mut image = rendu.render(*p, &o)?;
+        if !matches!(f, Format::Jpeg | Format::Png) {
+            image = encoder(&image::load_from_memory(&image)?, f, 90)?;
+        }
+        let chemin = dossier.join(format!("{nom}_{p:04}.{}", f.extension()));
+        std::fs::write(&chemin, image).with_context(|| chemin.display().to_string())?;
     }
+    Ok(pages.len())
 }
 
-/// Extrait des pages dans un seul PDF, `nom [0001-0005].pdf`, ou dans un PDF
-/// par page, `nom [00001].pdf`. Rend les fichiers écrits.
-pub fn extraire(doc: &Document, pages: &[usize], separees: bool, dossier: &Path, nom: &str, suivi: &dyn Fn(usize) -> bool) -> Result<Vec<PathBuf>> {
-    let (Some(a), Some(b)) = (pages.first(), pages.last()) else { bail!("aucune page à extraire") };
-    if !separees {
-        let chemin = dossier.join(format!("{nom} [{a:04}-{b:04}].pdf"));
-        pdf::enregistrer(&mut extraire_pages(doc, pages)?, &chemin)?;
-        return Ok(vec![chemin]);
-    }
-    let mut v = Vec::new();
-    for (i, p) in pages.iter().enumerate() {
-        if !suivi(i) {
-            bail!("opération abandonnée après {i} page(s)");
+/// Façon de découper un PDF. Les pages sont numérotées à partir de 1.
+#[derive(Clone, PartialEq, Debug)]
+pub enum Decoupe {
+    /// Un seul PDF avec ces pages.
+    Extrait(Vec<usize>),
+    /// Un PDF pour chacune de ces pages.
+    ParPage(Vec<usize>),
+    /// Un PDF toutes les N pages.
+    Tous(u32),
+    /// Coupe après ces pages.
+    Apres(Vec<usize>),
+    /// Un PDF par groupe : `1-3; 4,6; 7-fin`.
+    Groupes(String),
+}
+
+/// Fichiers que produira un découpage d'un document de `nb` pages.
+pub fn prevoir_decoupe(d: &Decoupe, nb: usize, nom: &str) -> Result<Vec<OutputPart>> {
+    let indices = |l: &[usize]| l.iter().map(|p| *p as u32 - 1).collect::<Vec<u32>>();
+    let mode = match d {
+        Decoupe::Extrait(l) => {
+            let (Some(a), Some(b)) = (l.first(), l.last()) else { bail!("aucune page à extraire") };
+            return Ok(vec![OutputPart { file_name: format!("{nom} [{a:04}-{b:04}].pdf"), pages: indices(l) }]);
         }
-        let chemin = dossier.join(format!("{nom} [{p:05}].pdf"));
-        pdf::enregistrer(&mut extraire_pages(doc, &[*p])?, &chemin)?;
-        v.push(chemin);
+        Decoupe::ParPage(l) => return Ok(l.iter().map(|p| OutputPart { file_name: format!("{nom} [{p:05}].pdf"), pages: indices(&[*p]) }).collect()),
+        Decoupe::Tous(n) => SplitMode::Every(*n),
+        Decoupe::Apres(l) => SplitMode::CutAfter(indices(l)),
+        Decoupe::Groupes(t) => SplitMode::Ranges(t.split(';').map(str::trim).filter(|g| !g.is_empty()).collect::<Vec<_>>().join(";")),
+    };
+    pdftk_core::plan_split(nb as u32, &mode, nom)
+}
+
+/// Écrit les fichiers prévus. Rend leurs chemins et les remarques.
+pub fn decouper(octets: Vec<u8>, parties: &[OutputPart], dossier: &Path, suivi: &dyn Fn(usize) -> bool) -> Result<(Vec<PathBuf>, Vec<String>)> {
+    let s = source("document.pdf", octets, ImageLayout::A4)?;
+    let (mut fichiers, mut remarques) = (Vec::new(), s.warnings.clone());
+    for (i, p) in parties.iter().enumerate() {
+        if !suivi(i) {
+            bail!("opération abandonnée après {i} fichier(s)");
+        }
+        let (f, r) = pdftk_core::split_to_dir(&s, std::slice::from_ref(p), dossier, true, |_, _| {})?;
+        fichiers.extend(f);
+        ajouter_remarques(&mut remarques, r);
     }
-    Ok(v)
+    Ok((fichiers, remarques))
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -397,6 +434,8 @@ pub struct Traitement {
     pub suffixe: String,
     /// Premier numéro et nombre de chiffres ; `None` : garder le nom d'origine.
     pub numeros: Option<(usize, usize)>,
+    /// Garde la date, l'appareil et la position des photos.
+    pub garder_exif: bool,
 }
 
 impl Default for Traitement {
@@ -412,11 +451,55 @@ impl Default for Traitement {
             prefixe: String::new(),
             suffixe: String::new(),
             numeros: None,
+            garder_exif: true,
         }
     }
 }
 
 impl Traitement {
+    /// Vrai si l'image est retouchée, et pas seulement convertie ou redimensionnée.
+    /// Une retouche ne garde ni les données EXIF, ni le profil de couleurs, ni les
+    /// pages suivantes d'un TIFF.
+    pub fn retouche(&self) -> bool {
+        let poids = matches!(self.poids, Poids::Maximum(_)) && matches!(self.format, None | Some(Format::Jpeg));
+        poids || self.rotation.rem_euclid(360.0) != 0.0 || self.miroir_horizontal || self.miroir_vertical || self.filigrane.is_some()
+    }
+
+    /// Les mêmes réglages pour le module de conversion par lot, sans les retouches.
+    pub fn reglages_lot(&self, dossier: &Path) -> batch_images::Settings {
+        use batch_images::{Counter, Destination, ExactMode, Existing, NameRule, OutputFormat, Resize, Settings};
+        let litteral = |t: &str| t.replace('{', "{{").replace('}', "}}");
+        let (debut, chiffres) = self.numeros.unwrap_or((1, 3));
+        let nommer = self.numeros.is_some() || !self.prefixe.is_empty();
+        Settings {
+            resize: match self.taille {
+                Taille::Inchangee => Resize::None,
+                Taille::Pourcent(p) => Resize::Percent(p),
+                Taille::Pixels { largeur, hauteur, proportions: true } => Resize::Fit { width: Some(largeur), height: Some(hauteur) },
+                Taille::Pixels { largeur, hauteur, proportions: false } => Resize::Exact { width: largeur, height: hauteur, mode: ExactMode::Stretch },
+            },
+            allow_upscale: true,
+            format: match self.format {
+                None => OutputFormat::Keep,
+                Some(Format::Jpeg) => OutputFormat::Jpeg,
+                Some(Format::Png) => OutputFormat::Png,
+                Some(Format::Tiff) => OutputFormat::Tiff,
+                Some(Format::Bmp) => OutputFormat::Bmp,
+                Some(Format::Gif) => OutputFormat::Gif,
+                Some(Format::Webp) => OutputFormat::Webp,
+            },
+            quality: if let Poids::Qualite(q) = self.poids { q } else { 90 },
+            keep_metadata: self.garder_exif,
+            rename: nommer.then(|| NameRule {
+                template: litteral(&self.prefixe) + if self.numeros.is_some() { "{num}" } else { "{nom}" },
+                counter: Counter { start: debut as i64, step: 1, digits: chiffres as u8, per_folder: false },
+            }),
+            suffix: self.suffixe.clone(),
+            existing: Existing::Overwrite,
+            ..Settings::new(Destination::Folder(dossier.into()))
+        }
+    }
+
     pub fn appliquer(&self, mut img: DynamicImage) -> DynamicImage {
         let r = self.rotation.rem_euclid(360.0);
         if r != 0.0 {
@@ -459,7 +542,7 @@ impl Traitement {
 
     /// Traite un fichier et rend le chemin écrit.
     pub fn traiter(&self, source: &Path, dossier: &Path, rang: usize) -> Result<PathBuf> {
-        let (img, _) = ouvrir_image(&std::fs::read(source)?)?;
+        let img = ouvrir_image(&std::fs::read(source)?)?;
         let img = self.appliquer(img);
         let chemin = dossier.join(self.nom(source, rang));
         let f = Format::depuis(&chemin).unwrap_or(Format::Jpeg);

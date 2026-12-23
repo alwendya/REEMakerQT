@@ -1,10 +1,14 @@
 [package]
 name = "reemaker"
-version = "7.0.0"
+version = "7.1.0"
 edition = "2021"
 license = "GPL-3.0-only"
 description = "Assistant de foliotage de procédure d'essai"
 repository = "https://github.com/alwendya/REEMakerQT"
+
+[workspace]
+members = ["modules/*"]
+exclude = ["modules/README.md"]
 
 [lib]
 name = "reemaker"
@@ -21,12 +25,18 @@ chrono = { version = "0.4", default-features = false, features = ["clock"] }
 eframe = { version = "0.33", default-features = false, features = ["glow", "default_fonts"] }
 flate2 = "1"
 hayro = "0.10"
-image = { version = "0.25", default-features = false, features = ["png", "jpeg", "tiff", "webp", "bmp"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "tiff", "webp", "bmp", "gif"] }
 lopdf = { version = "0.48", default-features = false }
 md-5 = "0.10"
 sha1 = "0.10"
 regex = "1"
 fancy-regex = "0.14"
+# Repris de PDF Toolkit, voir modules/README.md.
+batch-images = { path = "modules/batch-images" }
+file-rename = { path = "modules/rename" }
+pdf-images = { path = "modules/images" }
+pdf-repair = { path = "modules/repair" }
+pdftk-core = { path = "modules/core" }
 rfd = "0.15"
 subsetter = { version = "0.2", default-features = false }
 ttf-parser = "0.25"

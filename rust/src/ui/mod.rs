@@ -6,6 +6,7 @@ mod foliotage;
 mod images;
 mod options;
 mod outils_pdf;
+mod renommage;
 mod texte;
 mod theme;
 
@@ -27,6 +28,7 @@ enum Onglet {
     OutilsPdf,
     Texte,
     Images,
+    Renommage,
     Options,
     APropos,
 }
@@ -38,7 +40,7 @@ type Action = Box<dyn FnOnce(&mut App, &Context)>;
 /// de progression, mais reste réactive.
 struct Tache {
     titre: String,
-    total: usize,
+    total: Arc<AtomicUsize>,
     fait: Arc<AtomicUsize>,
     stop: Arc<AtomicBool>,
     retour: Receiver<Suite>,
@@ -46,6 +48,7 @@ struct Tache {
 
 /// Vu depuis le travail : avancement et demande d'abandon.
 pub struct Suivi {
+    total: Arc<AtomicUsize>,
     fait: Arc<AtomicUsize>,
     stop: Arc<AtomicBool>,
     ctx: Context,
@@ -57,6 +60,16 @@ impl Suivi {
         self.fait.store(n, Ordering::Relaxed);
         self.ctx.request_repaint();
         !self.stop.load(Ordering::Relaxed)
+    }
+
+    /// Pour les travaux qui ne connaissent leur total qu'en route.
+    pub fn avancer_sur(&self, n: usize, total: usize) {
+        self.total.store(total, Ordering::Relaxed);
+        self.avancer(n);
+    }
+
+    pub fn arret(&self) -> &AtomicBool {
+        &self.stop
     }
 }
 
@@ -79,6 +92,7 @@ pub struct App {
     outils_pdf: outils_pdf::Etat,
     texte: texte::Etat,
     images: images::Etat,
+    renommage: renommage::Etat,
     fermer: bool,
 }
 
@@ -97,6 +111,7 @@ impl App {
             outils_pdf: outils_pdf::Etat::default(),
             texte: texte::Etat::default(),
             images: images::Etat::default(),
+            renommage: renommage::Etat::new(dossiers.racine.join("renommage")),
             fermer: false,
             dossiers,
         };
@@ -157,7 +172,8 @@ impl App {
     fn lancer<T: Send + 'static>(&mut self, ctx: &Context, titre: &str, total: usize, travail: impl FnOnce(&Suivi) -> Result<T> + Send + 'static, fin: impl FnOnce(&mut App, &Context, T) + Send + 'static) {
         let (tx, retour) = channel::<Suite>();
         let (fait, stop) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicBool::new(false)));
-        let suivi = Suivi { fait: fait.clone(), stop: stop.clone(), ctx: ctx.clone() };
+        let total = Arc::new(AtomicUsize::new(total));
+        let suivi = Suivi { total: total.clone(), fait: fait.clone(), stop: stop.clone(), ctx: ctx.clone() };
         let t = titre.to_string();
         let r = std::thread::Builder::new().stack_size(PILE).spawn(move || {
             let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| travail(&suivi))).unwrap_or_else(|_| Err(anyhow!("erreur interne pendant le traitement")));
@@ -191,9 +207,9 @@ impl App {
                     ui.set_width(380.0);
                     ui.label(theme::gras(&t.titre, 18.0));
                     ui.add_space(8.0);
-                    let fait = t.fait.load(Ordering::Relaxed);
-                    if t.total > 1 {
-                        ui.add(egui::ProgressBar::new(fait as f32 / t.total as f32).text(format!("{} / {}", fait.min(t.total), t.total)));
+                    let (fait, total) = (t.fait.load(Ordering::Relaxed), t.total.load(Ordering::Relaxed));
+                    if total > 1 {
+                        ui.add(egui::ProgressBar::new(fait as f32 / total as f32).text(format!("{} / {total}", fait.min(total))));
                     } else {
                         ui.horizontal(|ui| {
                             ui.spinner();
@@ -285,6 +301,7 @@ impl App {
                         (Onglet::Editeur, "Éditeur de scripts"),
                         (Onglet::OutilsPdf, "Outils PDF"),
                         (Onglet::Images, "Images"),
+                        (Onglet::Renommage, "Renommer"),
                         (Onglet::Texte, "Texte"),
                         (Onglet::Options, "Options"),
                         (Onglet::APropos, "Aide"),
@@ -314,6 +331,7 @@ impl App {
             Onglet::Foliotage => self.ouvrir_procedure(ctx, &f[0]),
             Onglet::OutilsPdf => self.ajouter_outils_pdf(ctx, &f),
             Onglet::Images => self.images.ajouter(&f),
+            Onglet::Renommage => self.ajouter_a_renommer(ctx, f),
             Onglet::Texte => match std::fs::read(&f[0]) {
                 Ok(o) => self.texte.source = crate::script::decoder(&o),
                 Err(e) => self.erreur("Lecture impossible", &e.into()),
@@ -335,6 +353,7 @@ impl eframe::App for App {
             Onglet::OutilsPdf => self.page_outils_pdf(ui),
             Onglet::Texte => self.page_texte(ui),
             Onglet::Images => self.page_images(ui),
+            Onglet::Renommage => self.page_renommage(ui),
             Onglet::Options => self.page_options(ui),
             Onglet::APropos => self.page_aide(ui),
         });

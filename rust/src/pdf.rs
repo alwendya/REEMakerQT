@@ -5,6 +5,18 @@ use anyhow::{anyhow, bail, Context, Result};
 use lopdf::{dictionary, Dictionary, Document, LoadOptions, Object, ObjectId};
 use std::path::Path;
 
+/// Le document ne s'ouvre qu'avec un mot de passe.
+#[derive(Debug)]
+pub struct MotDePasse;
+
+impl std::fmt::Display for MotDePasse {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("le document est protégé par un mot de passe")
+    }
+}
+
+impl std::error::Error for MotDePasse {}
+
 pub fn charger(chemin: &Path) -> Result<Document> {
     let octets = std::fs::read(chemin).with_context(|| format!("lecture de {}", chemin.display()))?;
     charger_memoire(&octets, false)
@@ -14,9 +26,12 @@ pub fn charger(chemin: &Path) -> Result<Document> {
 /// parcourant tout le fichier ; sinon elle ne l'est que si elle est illisible.
 pub fn charger_memoire(octets: &[u8], reconstruire: bool) -> Result<Document> {
     let options = LoadOptions { force_reconstruct: reconstruire, ..LoadOptions::default() };
-    let mut doc = Document::load_mem_with_options(octets, options).map_err(|e| anyhow!("PDF illisible : {e}"))?;
+    let mut doc = Document::load_mem_with_options(octets, options).map_err(|e| match e {
+        lopdf::Error::InvalidPassword => anyhow!(MotDePasse),
+        e => anyhow!("PDF illisible : {e}"),
+    })?;
     if doc.is_encrypted() {
-        bail!("le document est protégé par un mot de passe");
+        bail!(MotDePasse);
     }
     doc.encryption_state = None;
     if doc.get_pages().is_empty() {

@@ -160,28 +160,121 @@ fn modele_identique_au_script() {
 }
 
 #[test]
-fn fusion_extraction_reparation() {
+fn fusion_et_decoupe() {
     use reemaker::outils::*;
     let e = |n: &str, p: &str| EntreeFusion { chemin: donnee(n), pages: p.into() };
     let logo = EntreeFusion { chemin: images().dossiers[0].join("logoedf.png"), pages: String::new() };
-    let mut d = fusionner(&[e("procedure.pdf", "2-4,4"), logo, e("modele_formulaire.pdf", "")], &OptionsFusion { adapter_a4: true, alleger: false }, &|_| true).unwrap();
-    assert_eq!(d.get_pages().len(), 6);
+    let entrees = [e("procedure.pdf", "2-4,4"), logo, e("modele_formulaire.pdf", "")];
     let f = sortie("fusion.pdf");
-    pdf::enregistrer(&mut d, &f).unwrap();
-    let d = pdf::charger(&f).unwrap();
-    assert!(d.catalog().unwrap().has(b"AcroForm"));
+    for alleger in [true, false] {
+        fusionner(&entrees, &OptionsFusion { adapter_a4: true, alleger }, &f, &|_| true).unwrap();
+        let d = pdf::charger(&f).unwrap();
+        assert_eq!(d.get_pages().len(), 6);
+        assert!(d.catalog().unwrap().has(b"AcroForm"));
+    }
     let dossier = sortie("extraits");
     std::fs::create_dir_all(&dossier).unwrap();
-    assert_eq!(extraire(&d, &[1, 5, 6], true, &dossier, "x", &|_| true).unwrap().len(), 3);
-    assert_eq!(pdf::charger(&extraire(&d, &[2, 6], false, &dossier, "x", &|_| true).unwrap()[0]).unwrap().get_pages().len(), 2);
-    assert_eq!(pdf_en_images(std::fs::read(&f).unwrap(), &[1, 5], 100.0, Format::Jpeg, &dossier, "x", &|_| true).unwrap(), 2);
+    let couper = |d: Decoupe| {
+        let parties = prevoir_decoupe(&d, 6, "x").unwrap();
+        let (f, _) = decouper(std::fs::read(&f).unwrap(), &parties, &dossier, &|_| true).unwrap();
+        f.iter().map(|p| (p.file_name().unwrap().to_string_lossy().into_owned(), pdf::charger(p).unwrap().get_pages().len())).collect::<Vec<_>>()
+    };
+    let noms = |v: &[(&str, usize)]| v.iter().map(|(n, p)| (n.to_string(), *p)).collect::<Vec<_>>();
+    assert_eq!(couper(Decoupe::ParPage(vec![1, 6])), noms(&[("x [00001].pdf", 1), ("x [00006].pdf", 1)]));
+    assert_eq!(couper(Decoupe::Extrait(vec![2, 6])), noms(&[("x [0002-0006].pdf", 2)]));
+    assert_eq!(couper(Decoupe::Tous(4)), noms(&[("x_1_p1-4.pdf", 4), ("x_2_p5-6.pdf", 2)]));
+    assert_eq!(couper(Decoupe::Apres(vec![1])), noms(&[("x_1_p1.pdf", 1), ("x_2_p2-6.pdf", 5)]));
+    assert_eq!(couper(Decoupe::Groupes("1-2; 4,6;".into())), noms(&[("x_1_p1-2.pdf", 2), ("x_2_selection.pdf", 2)]));
+    for format in [Format::Jpeg, Format::Tiff] {
+        assert_eq!(pdf_en_images(std::fs::read(&f).unwrap(), &[1, 5], 100.0, format, &dossier, "x", &|_| true).unwrap(), 2);
+        assert_eq!(image::image_dimensions(dossier.join(format!("x_0005.{}", format.extension()))).unwrap(), (827, 1169));
+    }
+}
 
-    // Fichier tronqué : la table des références et la fin sont perdues.
-    let o = std::fs::read(donnee("procedure.pdf")).unwrap();
-    let coupe = &o[..o.len() - 700];
-    let mut r = reparer(coupe).unwrap();
-    assert_eq!(r.get_pages().len(), 8);
-    pdf::enregistrer(&mut r, &sortie("repare.pdf")).unwrap();
+/// Une procédure abîmée est foliotée comme l'originale, et le dégât est annoncé.
+#[test]
+fn ouverture_de_pdf_abimes() {
+    use reemaker::ouverture::ouvrir;
+    let sain = std::fs::read(donnee("procedure.pdf")).unwrap();
+    let folioter = |doc: &lopdf::Document, n: &str| {
+        let f = sortie(n);
+        pdf::enregistrer(&mut foliotage(StyleTampon::Compact, Coin::HautDroite).appliquer(doc, &tranche(), None, &|_| true).unwrap(), &f).unwrap();
+        f
+    };
+    let o = ouvrir(sain.clone(), true).unwrap();
+    assert!(o.remarque.is_none() && o.octets == sain);
+    let reference = folioter(&o.doc, "abime_reference.pdf");
+    let remplacer = |de: &[u8], par: &[u8]| {
+        let (mut v, mut i, mut n) = (Vec::new(), 0, 0);
+        while i < sain.len() {
+            if sain[i..].starts_with(de) { v.extend(par); i += de.len(); n += 1 } else { v.push(sain[i]); i += 1 }
+        }
+        assert!(n > 0);
+        v
+    };
+    for (nom, abime) in [
+        ("flux", remplacer(b"endstream", b"")),
+        ("arbre", remplacer(b"/Kids", b"/Kixs")),
+        ("tronque", sain[..sain.len() - 700].to_vec()),
+        ("entete", sain[9..].to_vec()),
+    ] {
+        let o = ouvrir(abime, true).unwrap_or_else(|e| panic!("{nom} : {e:#}"));
+        assert!(o.remarque.is_some(), "{nom} : dégât non signalé");
+        assert_eq!(o.doc.get_pages().len(), 8, "{nom}");
+        let d = ecart(&reference, &folioter(&o.doc, &format!("abime_{nom}.pdf")));
+        assert!(d < 0.1, "{nom} : écart {d}");
+    }
+    assert!(ouvrir(b"pas un PDF".to_vec(), true).is_err());
+    // Sans réparation, le dégât est tout de même annoncé.
+    assert!(ouvrir(remplacer(b"endstream", b""), false).unwrap().remarque.is_some());
+    // Un PDF protégé en modification seulement s'ouvre sans remarque.
+    assert!(ouvrir(std::fs::read(donnee("procedure_chiffree.pdf")).unwrap(), true).unwrap().remarque.is_none());
+}
+
+fn photo(cote: u32) -> image::DynamicImage {
+    image::RgbImage::from_fn(cote, cote, |x, y| image::Rgb([(x * 7 ^ y * 3) as u8, (x * y / 40) as u8, (x + y) as u8])).into()
+}
+
+#[test]
+fn allegement() {
+    use pdf_images::{Control, EstimateMode, OptimizeSettings};
+    use reemaker::outils::*;
+    let (p, lourd, leger) = (sortie("photo.png"), sortie("lourd.pdf"), sortie("leger.pdf"));
+    photo(1800).save(&p).unwrap();
+    fusionner(&[EntreeFusion { chemin: p, pages: String::new() }], &OptionsFusion { adapter_a4: true, alleger: false }, &lourd, &|_| true).unwrap();
+    let octets = std::fs::read(&lourd).unwrap();
+    let r = OptimizeSettings::balanced();
+    let mut o = preparer_allegement(octets.clone(), false).unwrap();
+    let prevu = o.estimate(&r, EstimateMode::Sample, &Control::default()).unwrap().estimated_size;
+    let b = o.write(&r, &leger, &Control::default()).unwrap();
+    assert!(b.final_size < octets.len() as u64 / 2 && prevu.abs_diff(b.final_size) < b.final_size / 10, "{prevu} {b:?}");
+    assert_eq!(pdf::charger(&leger).unwrap().get_pages().len(), 1);
+    // Un document protégé demande un accord.
+    let protege = std::fs::read(donnee("procedure_chiffree.pdf")).unwrap();
+    assert!(accord_requis(&preparer_allegement(protege.clone(), false).err().unwrap()).is_some());
+    assert!(preparer_allegement(protege, true).is_ok());
+}
+
+#[test]
+fn images_par_lot() {
+    use batch_images::{collect, inspect, plan, run, Control};
+    use reemaker::outils::*;
+    let dossier = sortie("lot");
+    let _ = std::fs::remove_dir_all(&dossier);
+    std::fs::create_dir_all(&dossier).unwrap();
+    let source = sortie("lot_source.png");
+    photo(300).save(&source).unwrap();
+    let mut t = Traitement { taille: Taille::Pixels { largeur: 100, hauteur: 80, proportions: true }, format: Some(Format::Webp), poids: Poids::Qualite(60), prefixe: "a{b}".into(), suffixe: "_z".into(), numeros: Some((7, 2)), ..Default::default() };
+    assert!(!t.retouche());
+    let c = Control::default();
+    let sources = inspect(&collect(&[source.clone()], false).inputs, &c).unwrap();
+    let r = run(&plan(&sources, &t.reglages_lot(&dossier)).unwrap(), &c);
+    assert_eq!((r.done().count(), r.failed()), (1, 0), "{r:?}");
+    let f = dossier.join("a{b}07_z.webp");
+    assert_eq!(f.file_name().unwrap().to_string_lossy(), t.nom(&source, 0));
+    assert_eq!(image::image_dimensions(&f).unwrap(), (80, 80));
+    t.rotation = 90.0;
+    assert!(t.retouche());
 }
 
 #[test]
