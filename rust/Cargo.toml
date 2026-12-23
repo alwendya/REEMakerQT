@@ -1,0 +1,56 @@
+[package]
+name = "reemaker"
+version = "7.0.0"
+edition = "2021"
+license = "GPL-3.0-only"
+description = "Assistant de foliotage de procédure d'essai"
+repository = "https://github.com/alwendya/REEMakerQT"
+
+[lib]
+name = "reemaker"
+path = "src/lib.rs"
+
+[[bin]]
+name = "REEMaker"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = "1"
+base64 = "0.22"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+eframe = { version = "0.33", default-features = false, features = ["glow", "default_fonts"] }
+flate2 = "1"
+hayro = "0.10"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "tiff", "webp", "bmp"] }
+lopdf = { version = "0.48", default-features = false }
+md-5 = "0.10"
+sha1 = "0.10"
+regex = "1"
+fancy-regex = "0.14"
+rfd = "0.15"
+subsetter = { version = "0.2", default-features = false }
+ttf-parser = "0.25"
+unicode-normalization = "0.1"
+unicode-segmentation = "1"
+ab_glyph = "0.2"
+
+
+# Linux : sert au développement et aux tests de l'interface.
+[target.'cfg(target_os = "linux")'.dependencies]
+eframe = { version = "0.33", default-features = false, features = ["glow", "default_fonts", "x11"] }
+
+# Windows : DirectX 12 ou Vulkan prend le relais quand OpenGL manque.
+[target.'cfg(windows)'.dependencies]
+eframe = { version = "0.33", default-features = false, features = ["glow", "wgpu", "default_fonts"] }
+wgpu = { version = "27", default-features = false, features = ["std", "wgsl", "dx12", "vulkan"] }
+
+[build-dependencies]
+winresource = "0.1"
+
+[profile.dev.package."*"]
+opt-level = 2
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+strip = true
