@@ -162,6 +162,14 @@ struct PageModele {
     champs: Vec<Champ>,
 }
 
+/// Emplacement d'une question : numéro de page, puis rectangle dans la page vue.
+#[derive(Clone, Debug)]
+struct Place {
+    question: usize,
+    page: u32,
+    rect: Rect,
+}
+
 /// PDF modèle analysé.
 #[derive(Clone)]
 pub struct Modele {
@@ -171,6 +179,10 @@ pub struct Modele {
     /// Balises automatiques reconnues (indices de [`BALISES`]).
     pub automatiques: Vec<usize>,
     pub avertissements: Vec<String>,
+    /// Emplacements relevés pendant l'analyse, dans l'ordre de lecture du fichier.
+    places: Vec<Place>,
+    /// Rangs imposés par `ordre=N`, par indice de question.
+    ordres: HashMap<usize, u32>,
 }
 
 impl Modele {
@@ -183,7 +195,7 @@ impl Modele {
     }
 
     pub fn analyser(doc: Document) -> Result<Modele> {
-        let mut m = Modele { doc, pages: Vec::new(), questions: Vec::new(), automatiques: Vec::new(), avertissements: Vec::new() };
+        let mut m = Modele { doc, pages: Vec::new(), questions: Vec::new(), automatiques: Vec::new(), avertissements: Vec::new(), places: Vec::new(), ordres: HashMap::new() };
         let mut parents = HashMap::new();
         for (n, id) in m.doc.get_pages() {
             let doc = std::mem::take(&mut m.doc);
@@ -191,6 +203,7 @@ impl Modele {
             m.doc = doc;
             m.pages.push(page?);
         }
+        m.ordonner();
         m.automatiques.sort();
         if m.questions.is_empty() && m.automatiques.is_empty() {
             m.avertissements.push("aucun texte dynamique trouvé : la page sera insérée telle quelle".into());
@@ -198,7 +211,45 @@ impl Modele {
         Ok(m)
     }
 
-    fn source(&mut self, nom: &str) -> Source {
+    /// Pose les questions dans l'ordre de `ordre=N`, puis de lecture de la page.
+    fn ordonner(&mut self) {
+        // Sans emplacement (champ issu d'un script), l'ordre du script est gardé.
+        let mut rang: Vec<Option<usize>> = vec![None; self.questions.len()];
+        for (r, q) in ordre_de_lecture(std::mem::take(&mut self.places)).into_iter().enumerate() {
+            rang[q].get_or_insert(r);
+        }
+        let mut ordre: Vec<usize> = (0..self.questions.len()).collect();
+        ordre.sort_by_key(|q| (self.ordres.get(q).copied().unwrap_or(u32::MAX), rang[*q]));
+        self.ordres.clear();
+        let mut nouveau = vec![0; ordre.len()];
+        for (n, q) in ordre.iter().enumerate() {
+            nouveau[*q] = n;
+        }
+        self.questions = ordre.iter().map(|q| self.questions[*q].clone()).collect();
+        // Les pages désignent les questions par leur indice.
+        let suivre = |s: &mut Source| {
+            if let Source::Question(i) = s {
+                *i = nouveau[*i];
+            }
+        };
+        for p in &mut self.pages {
+            for piece in p.segments.iter_mut().flat_map(|s| &mut s.pieces) {
+                if let Piece::Dynamique(b, _) = piece {
+                    suivre(&mut b.source);
+                }
+            }
+            for c in &mut p.champs {
+                match &mut c.genre {
+                    GenreChamp::Script(_, Some(i)) | GenreChamp::Case { question: i, .. } => *i = nouveau[*i],
+                    GenreChamp::Texte { source: SourceTexte::Valeur(s), .. } => suivre(s),
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    /// Valeur désignée par `nom`, relevé à l'emplacement `rect` de la page vue.
+    fn source(&mut self, nom: &str, page: u32, rect: Rect) -> Source {
         if let Some(i) = balise_auto(nom) {
             if !self.automatiques.contains(&i) {
                 self.automatiques.push(i);
@@ -206,17 +257,18 @@ impl Modele {
             return Source::Auto(i);
         }
         let k = cle(nom);
-        if let Some(i) = self.questions.iter().position(|q| cle(&q.libelle) == k) {
-            return Source::Question(i);
-        }
-        self.questions.push(Question::simple(nom.trim()));
-        Source::Question(self.questions.len() - 1)
+        let question = self.questions.iter().position(|q| cle(&q.libelle) == k).unwrap_or_else(|| {
+            self.questions.push(Question::simple(nom.trim()));
+            self.questions.len() - 1
+        });
+        self.places.push(Place { question, page, rect });
+        Source::Question(question)
     }
 
     /// Interprète `libellé|option|option=valeur`.
-    fn balise(&mut self, texte: &str) -> Balise {
+    fn balise(&mut self, texte: &str, page: u32, rect: Rect) -> Balise {
         let mut parts = texte.split('|').map(str::trim);
-        let source = self.source(parts.next().unwrap_or_default());
+        let source = self.source(parts.next().unwrap_or_default(), page, rect);
         let mut b = Balise { source: source.clone(), align: AlignH::Gauche, largeur: None, couleur_tranche: false };
         for o in parts {
             let (n, v) = o.split_once('=').map_or((o, ""), |(a, b)| (a, b.trim()));
@@ -243,6 +295,10 @@ impl Modele {
                         "max" => q.max = v.parse().ok().filter(|m| *m > 0),
                         "aide" => q.aide = v.into(),
                         "defaut" => q.defaut = v.into(),
+                        "ordre" => match v.parse() {
+                            Ok(r) => { self.ordres.insert(i, r); }
+                            Err(_) => self.avertissements.push(format!("« {o} » : un nombre entier est attendu dans {{{texte}}}")),
+                        },
                         _ => self.avertissements.push(format!("option « {o} » inconnue dans {{{texte}}}")),
                     }
                 }
@@ -256,22 +312,23 @@ impl Modele {
         let ops = Content::decode(&contenu).map_err(|e| anyhow!("page {n} du modèle illisible : {e}"))?.operations;
         let (glyphes, profondeur) = interpreter(doc, id, &ops);
         let mut page = PageModele { id, ops, profondeur, segments: Vec::new(), retires: Vec::new(), champs: Vec::new() };
+        let geo = Geometrie::de(doc, id);
         for ligne in lignes(glyphes) {
-            self.analyser_ligne(ligne, n, &mut page);
+            self.analyser_ligne(ligne, n, geo, &mut page);
         }
         let annots = attribut(doc, id, b"Annots").and_then(|o| o.as_array().ok()).cloned().unwrap_or_default();
         for a in annots {
             let Ok(aid) = a.as_reference() else { continue };
             let Ok(d) = doc.get_dictionary(aid) else { continue };
             if d.get(b"Subtype").and_then(Object::as_name).ok() == Some(b"Widget".as_slice()) {
-                let c = self.analyser_champ(doc, aid, d, parents);
+                let c = self.analyser_champ(doc, aid, d, n, geo, parents);
                 page.champs.push(c);
             }
         }
         Ok(page)
     }
 
-    fn analyser_ligne(&mut self, ligne: Vec<Glyphe>, n: u32, page: &mut PageModele) {
+    fn analyser_ligne(&mut self, ligne: Vec<Glyphe>, n: u32, geo: Geometrie, page: &mut PageModele) {
         let texte: String = ligne.iter().map(|g| g.texte.as_str()).collect();
         if !texte.contains('{') {
             return;
@@ -298,7 +355,8 @@ impl Modele {
                 continue;
             }
             if !cle(nom.split('|').next().unwrap_or_default()).is_empty() {
-                let b = self.balise(nom);
+                let g = &ligne[pos.partition_point(|p| *p <= o) - 1];
+                let b = self.balise(nom, n, geo.vers_vue(cadre(g)));
                 trouvees.push((o, f + 1, b));
             }
             i = f + 1;
@@ -331,10 +389,11 @@ impl Modele {
         page.segments.push(Segment { pieces, align, longueur });
     }
 
-    fn analyser_champ(&mut self, doc: &Document, id: ObjectId, d: &Dictionary, parents: &mut HashMap<ObjectId, usize>) -> Champ {
+    fn analyser_champ(&mut self, doc: &Document, id: ObjectId, d: &Dictionary, n: u32, geo: Geometrie, parents: &mut HashMap<ObjectId, usize>) -> Champ {
         let herite = |cle: &[u8]| attribut(doc, id, cle);
         let r: Vec<f64> = d.get(b"Rect").ok().and_then(|o| resoudre(doc, o).as_array().ok()).map(|a| a.iter().filter_map(|o| pdf::nombre(doc, o)).collect()).unwrap_or_default();
         let rect = if let [a, b, c, e] = r[..] { Rect::new(a.min(c), b.min(e), (a - c).abs(), (b - e).abs()) } else { Rect::new(0.0, 0.0, 0.0, 0.0) };
+        let vue = geo.vers_vue(rect);
         let mk = dict_de(doc, d, b"MK");
         let rotation = mk.and_then(|m| m.get(b"R").ok()).and_then(|o| pdf::nombre(doc, o)).unwrap_or(0.0) as i64;
         let mut champ = Champ { id, rect, rotation: rotation.rem_euclid(360), genre: GenreChamp::Ignorer };
@@ -376,7 +435,7 @@ impl Modele {
                     let mut reste = v.as_str();
                     while let Some((nom, suite)) = reste.split_once('{').and_then(|(_, r)| r.split_once('}')) {
                         if cle(nom) != "retourligne" {
-                            self.balise(nom);
+                            self.balise(nom, n, vue);
                         }
                         reste = suite;
                     }
@@ -384,7 +443,7 @@ impl Modele {
                 } else if ff & 1 != 0 && balise_auto(&nom).is_none() {
                     SourceTexte::Gabarit(v)
                 } else {
-                    let s = self.source(&nom);
+                    let s = self.source(&nom, n, vue);
                     if let Source::Question(i) = s {
                         let options: Vec<String> = herite(b"Opt").and_then(|o| o.as_array().ok()).map(|a| {
                             a.iter().map(|o| match resoudre(doc, o) { Object::Array(p) => pdf::texte_pdf(p.last().unwrap_or(&Object::Null)), o => pdf::texte_pdf(o) }).collect()
@@ -416,7 +475,7 @@ impl Modele {
             b"Btn" if ff & (1 << 16) == 0 => {
                 let etat = etat_actif(doc, d).unwrap_or_else(|| "Oui".into());
                 let radio = ff & (1 << 15) != 0;
-                let i = match self.source(&nom) {
+                let i = match self.source(&nom, n, vue) {
                     Source::Question(i) => i,
                     Source::Auto(_) => return champ,
                 };
@@ -1026,6 +1085,40 @@ fn lignes(glyphes: Vec<Glyphe>) -> Vec<Vec<Glyphe>> {
         sortie.push(ligne);
     }
     sortie
+}
+
+/// Rectangle occupé par un caractère, quel que soit le sens d'écriture.
+fn cadre(g: &Glyphe) -> Rect {
+    let (dx, dy) = direction(g.m);
+    let haut = 0.75 * g.taille;
+    let (l, h) = (g.avance * dx - haut * dy, g.avance * dy + haut * dx);
+    Rect::new(g.m[4] + l.min(0.0), g.m[5] + h.min(0.0), l.abs(), h.abs())
+}
+
+/// Questions dans l'ordre où l'œil les rencontre : page après page, rangée
+/// après rangée, de gauche à droite.
+fn ordre_de_lecture(mut places: Vec<Place>) -> Vec<usize> {
+    // Seul le haut d'un champ compte : un champ haut de plusieurs lignes ne doit
+    // pas réunir les rangées placées à côté de lui.
+    const BANDE: f64 = 12.0;
+    let haut = |p: &Place| p.rect.y + p.rect.h;
+    let bande = |p: &Place| p.rect.h.clamp(1.0, BANDE);
+    places.sort_by(|a, b| a.page.cmp(&b.page).then(haut(b).total_cmp(&haut(a))));
+    let mut rangees: Vec<Vec<Place>> = Vec::new();
+    for p in places {
+        match rangees.last_mut() {
+            // Même rangée si les bandes se recouvrent au moins de moitié.
+            Some(r) if r[0].page == p.page && {
+                let commun = haut(&p) - (haut(&r[0]) - bande(&r[0])).max(haut(&p) - bande(&p));
+                commun >= 0.5 * bande(&r[0]).min(bande(&p))
+            } => r.push(p),
+            _ => rangees.push(vec![p]),
+        }
+    }
+    for r in &mut rangees {
+        r.sort_by(|a, b| a.rect.x.total_cmp(&b.rect.x));
+    }
+    rangees.into_iter().flatten().map(|p| p.question).collect()
 }
 
 /// Retire des caractères du flux en gardant leur place, pour que le reste du

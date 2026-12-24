@@ -133,6 +133,90 @@ fn modeles_a_texte_dynamique() {
     }
 }
 
+/// Formulaire d'une page : (valeur, x, y, largeur, hauteur) dans la page vue,
+/// écrit dans l'ordre donné par `ordre`.
+fn formulaire(champs: &[(&str, f64, f64, f64, f64)], ordre: &[usize], rotation: i64) -> Modele {
+    use lopdf::{dictionary, Object, Stream};
+    let mut d = lopdf::Document::with_version("1.7");
+    let police = d.add_object(dictionary! { "Type" => "Font", "Subtype" => "Type1", "BaseFont" => "Helvetica" });
+    let parent = d.new_object_id();
+    let geo = pdf::Geometrie { zone: reemaker::canvas::Rect::new(0.0, 0.0, 600.0, 600.0), rotation };
+    let annots: Vec<Object> = ordre.iter().map(|i| {
+        let (v, x, y, l, h) = champs[*i];
+        let vue = reemaker::canvas::Rect::new(x, y, l, h);
+        assert_eq!(geo.vers_vue(geo.vers_page(vue)), vue);
+        let mut c = dictionary! {
+            "Type" => "Annot", "Subtype" => "Widget", "FT" => "Tx", "DA" => "/Helv 9 Tf 0 g",
+            "T" => Object::string_literal(format!("champ{i}")), "Rect" => pdf::objet_rect(geo.vers_page(vue)),
+            "MK" => dictionary! { "R" => rotation },
+        };
+        if v == "case" {
+            c.set("FT", "Btn");
+            c.set("T", Object::string_literal("Accord"));
+        } else {
+            c.set("V", lopdf::text_string(v));
+        }
+        d.add_object(c).into()
+    }).collect();
+    // Une balise écrite dans le texte de la page, en haut à droite.
+    let texte = if rotation == 0 { "BT /F 10 Tf 400 562 Td ({Texte}) Tj ET" } else { "" };
+    let contenu = d.add_object(Stream::new(dictionary! {}, texte.into()));
+    let page = d.add_object(dictionary! {
+        "Type" => "Page", "Parent" => parent, "MediaBox" => vec![0.into(), 0.into(), 600.into(), 600.into()], "Rotate" => rotation,
+        "Resources" => dictionary! { "Font" => dictionary! { "F" => police } }, "Contents" => contenu, "Annots" => annots.clone(),
+    });
+    d.set_object(parent, dictionary! { "Type" => "Pages", "Kids" => vec![page.into()], "Count" => 1 });
+    let form = d.add_object(dictionary! { "Fields" => annots, "DR" => dictionary! { "Font" => dictionary! { "Helv" => police } } });
+    let racine = d.add_object(dictionary! { "Type" => "Catalog", "Pages" => parent, "AcroForm" => form });
+    d.trailer.set("Root", racine);
+    Modele::analyser(d).unwrap()
+}
+
+#[test]
+fn questions_dans_l_ordre_de_la_page() {
+    let libelles = |m: &Modele| m.questions.iter().map(|q| q.libelle.clone()).collect::<Vec<_>>();
+    let champs = [
+        ("{Titre|aide=x}", 100.0, 560.0, 100.0, 14.0),
+        ("{Gamme|obligatoire}{Type}{ReferenceREE}", 100.0, 530.0, 200.0, 18.0),
+        ("{Version}", 400.0, 533.0, 60.0, 14.0), // même rangée, un peu décalé
+        ("{Dossier}", 60.0, 512.0, 80.0, 12.0),
+        ("{Description}", 200.0, 497.0, 300.0, 28.0), // sur deux rangées
+        ("{Commande}", 55.0, 498.0, 80.0, 12.0),
+        ("case", 60.0, 470.0, 12.0, 12.0),
+        ("{Remarques}{Titre}", 60.0, 300.0, 200.0, 100.0),
+    ];
+    let attendu = ["Titre", "Texte", "Gamme", "Type", "Version", "Dossier", "Description", "Commande", "Accord", "Remarques"];
+    let (range, melange) = ([0, 1, 2, 3, 4, 5, 6, 7], [7, 3, 5, 6, 4, 2, 0, 1]);
+    let m = formulaire(&champs, &melange, 0);
+    assert_eq!(libelles(&m), attendu);
+    assert!(m.avertissements.is_empty(), "{:?}", m.avertissements);
+    assert!(m.questions[2].obligatoire && !m.questions[3].obligatoire);
+    for r in [90, 180, 270] {
+        let sans_texte: Vec<_> = attendu.iter().filter(|l| **l != "Texte").collect();
+        assert_eq!(libelles(&formulaire(&champs, &melange, r)).iter().collect::<Vec<_>>(), sans_texte, "rotation {r}");
+    }
+
+    // Chaque réponse reste dans son champ, quel que soit l'ordre du fichier.
+    let remplir = |m: &Modele, n: &str| {
+        let rep: Vec<String> = m.questions.iter().map(|q| if q.libelle == "Accord" { "oui".into() } else { q.libelle.to_uppercase() }).collect();
+        let f = sortie(n);
+        pdf::enregistrer(&mut m.remplir_document(&contexte(), &rep, &images()).unwrap(), &f).unwrap();
+        f
+    };
+    let (a, b) = (remplir(&formulaire(&champs, &range, 0), "ordre_range.pdf"), remplir(&m, "ordre_melange.pdf"));
+    assert_eq!(ecart(&a, &b), 0.0);
+
+    // `ordre=N` passe devant, le reste suit la page.
+    let mut impose = champs;
+    impose[7].0 = "{Remarques|ordre=1}";
+    impose[2].0 = "{Version|ordre=2}";
+    let m = formulaire(&impose, &melange, 0);
+    assert_eq!(libelles(&m), ["Remarques", "Version", "Titre", "Texte", "Gamme", "Type", "Dossier", "Description", "Commande", "Accord"]);
+    assert_eq!(ecart(&remplir(&m, "ordre_impose.pdf"), &remplir(&formulaire(&impose, &range, 0), "ordre_impose2.pdf")), 0.0);
+    impose[0].0 = "{Titre|ordre=premier}";
+    assert_eq!(formulaire(&impose, &range, 0).avertissements.len(), 1);
+}
+
 fn ecart(a: &Path, b: &Path) -> f64 {
     let lire = |p: &Path| reemaker::rendu::page(std::fs::read(p).unwrap(), 0, 50.0).unwrap();
     let (a, b) = (lire(a), lire(b));

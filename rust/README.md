@@ -91,6 +91,11 @@ Options, séparées par des barres : `{Désignation|obligatoire|max=60}`.
 | `obligatoire` | une réponse est exigée |
 | `majuscule`, `minuscule`, `chiffre`, `max=10` | limite la saisie |
 | `defaut=...`, `aide=...` | réponse proposée, aide au survol |
+| `ordre=1` | pose la question avant les autres, par numéro croissant |
+
+Les questions suivent la page, de haut en bas puis de gauche à droite. Pour imposer un autre ordre,
+numérotez les balises : celles sans numéro viennent ensuite, dans l'ordre de la page. Un modèle
+exporté depuis un script garde l'ordre du script.
 
 À savoir :
 
@@ -100,7 +105,8 @@ Options, séparées par des barres : `{Désignation|obligatoire|max=60}`.
 - une balise transformée en image ou en tracé n'est pas reconnue.
 
 Les formulaires PDF conviennent aussi : les champs qui portent le nom d'une balise sont remplis,
-les autres deviennent des questions. Un script peut enfin être exporté en PDF modèle depuis
+les autres deviennent des questions. Un champ peut aussi contenir des balises avec leurs options,
+dans sa valeur par défaut. Un script peut enfin être exporté en PDF modèle depuis
 l'éditeur ; les quatre scripts d'origine sont livrés sous les deux formes.
 
 ## Différences avec la version Qt
@@ -137,7 +143,7 @@ Les tests des modules se lancent avec `cargo test --workspace`. Depuis Linux, av
 ### Publier une version
 
 1. Changer `version` dans `Cargo.toml`, compiler, puis créer une release GitHub.
-2. Tag : `0-rust-` suivi de la version, par exemple `0-rust-7.3.0`. Ce préfixe est obligatoire :
+2. Tag : `0-rust-` suivi de la version, par exemple `0-rust-7.4.0`. Ce préfixe est obligatoire :
    REEMaker Rust ne lit que ces tags, et la version Qt, qui lit le premier tag du dépôt, ne les voit pas.
 3. Joindre `REEMaker.exe` et `LICENCES-TIERS.txt`, sous ces noms exacts.
 

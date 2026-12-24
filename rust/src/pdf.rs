@@ -136,6 +136,17 @@ impl Geometrie {
         }
     }
 
+    /// Inverse de [`Self::vers_page`].
+    pub fn vers_vue(&self, r: Rect) -> Rect {
+        let z = self.zone;
+        match self.rotation {
+            90 => Rect::new(r.y - z.y, z.x + z.l - r.x - r.l, r.h, r.l),
+            180 => Rect::new(z.x + z.l - r.x - r.l, z.y + z.h - r.y - r.h, r.l, r.h),
+            270 => Rect::new(z.y + z.h - r.y - r.h, r.x - z.x, r.h, r.l),
+            _ => Rect::new(r.x - z.x, r.y - z.y, r.l, r.h),
+        }
+    }
+
     /// Matrice qui redresse un formulaire pour qu'il se lise droit.
     pub fn matrice(&self) -> [f64; 6] {
         match self.rotation {
