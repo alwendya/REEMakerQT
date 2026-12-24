@@ -339,6 +339,7 @@ impl App {
         let ou = |t: &str, d: &str| if t.is_empty() { d.to_string() } else { t.to_string() };
         let ctx = Contexte {
             site: ou(&c.site, "SITE"),
+            bigramme: ou(&c.bigramme, "XX"),
             tranche: "1".into(),
             reference: ou(&c.reference, "REFERENCE"),
             indice: ou(&c.indice, "A"),
@@ -484,7 +485,7 @@ impl App {
             texte(ui, c, "nomvariable", "Nom de variable", 1, "réutilisable avec %%nom%%");
         } else if c.cmd.est_texte() {
             texte(ui, c, "texte", "Texte", if c.cmd == Cmd::TexteMulti { 4 } else { 2 }, "");
-            theme::aide(ui, "Variables : {Site}, {NumeroTranche}, {ReferenceREE}, {IndiceREE} et %%nom%%.");
+            theme::aide(ui, "Variables : {Site}, {Bigramme}, {NumeroTranche}, {ReferenceREE}, {IndiceREE} et %%nom%%.");
         }
         if c.cmd == Cmd::Image {
             ui.label(RichText::new("Image").color(theme::GRIS));

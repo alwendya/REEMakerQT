@@ -1,6 +1,7 @@
 //! Interface egui : fenêtre principale, tâches de fond et messages.
 
 mod apercu;
+mod catalogue;
 mod editeur;
 mod foliotage;
 mod images;
@@ -12,6 +13,7 @@ mod texte;
 mod theme;
 
 use crate::config::{Config, Dossiers};
+use crate::outils::nom_valide;
 use anyhow::{anyhow, Result};
 use eframe::egui::{self, Align, Context, Layout, RichText, Ui};
 use std::path::{Path, PathBuf};
@@ -402,11 +404,6 @@ fn ouvrir(p: &Path) {
     #[cfg(not(windows))]
     let r = std::process::Command::new("xdg-open").arg(p).spawn();
     drop(r);
-}
-
-/// Retire d'un nom de fichier les caractères refusés par Windows.
-fn nom_valide(t: &str) -> String {
-    t.chars().map(|c| if c.is_control() || r#"<>:"/\|?*"#.contains(c) { '-' } else { c }).collect::<String>().trim().trim_end_matches('.').to_string()
 }
 
 impl App {

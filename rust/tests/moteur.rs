@@ -20,6 +20,7 @@ fn sortie(n: &str) -> PathBuf {
 fn foliotage(style: StyleTampon, coin: Coin) -> Foliotage {
     Foliotage {
         site: "SITE D'ESSAI".into(),
+        bigramme: "SE".into(),
         reference: "REF-1234".into(),
         indice: "A".into(),
         premier_folio: 3,
@@ -207,6 +208,40 @@ fn questions_dans_l_ordre_de_la_page() {
     assert_eq!(ecart(&remplir(&m, "ordre_impose.pdf"), &remplir(&formulaire(&impose, &range, 0), "ordre_impose2.pdf")), 0.0);
     impose[0].0 = "{Titre|ordre=premier}";
     assert_eq!(formulaire(&impose, &range, 0).avertissements.len(), 1);
+}
+
+/// `{Bigramme}` est rempli par le foliotage dans un PDF, un script et un script exporté.
+#[test]
+fn bigramme_du_site() {
+    use reemaker::modele::BIGRAMME;
+    let m = formulaire(&[("{Bigramme}-{Titre}", 100.0, 530.0, 200.0, 18.0), ("{Bigramme du site}", 100.0, 500.0, 200.0, 18.0)], &[0, 1], 90);
+    assert_eq!((m.questions.len(), m.automatiques.as_slice()), (1, &[BIGRAMME][..]));
+    let d = m.remplir_document(&contexte(), &["x".into()], &images(), true).unwrap();
+    let c = champs(&d);
+    assert_eq!((c["champ0"].1.as_str(), c["champ1"].1.as_str()), ("SE-x", "SE"));
+
+    let script = |t: &str| {
+        let mut c = reemaker::script::Cmd::Texte.modele();
+        c.ecrire("texte", Some(t.into()));
+        let mut s = Script::default();
+        s.elements.push(reemaker::script::Element::Commande(c));
+        s
+    };
+    let dessiner = |s: &Script, n: &str| {
+        let mut d = pdf::vide();
+        let p = s.dessiner(&mut d, &contexte(), &[], &images(), false).unwrap();
+        pdf::accrocher_pages(&mut d, &p, true).unwrap();
+        pdf::enregistrer(&mut d, &sortie(n)).unwrap();
+        sortie(n)
+    };
+    let s = script("Site {Bigramme}");
+    let (a, b) = (dessiner(&s, "bigramme_a.pdf"), dessiner(&script("Site SE"), "bigramme_b.pdf"));
+    assert_eq!(ecart(&a, &b), 0.0);
+    let m = Modele::analyser(pdf::charger_memoire(&pdf::octets(&mut s.exporter_modele(&images()).unwrap()).unwrap(), false).unwrap()).unwrap();
+    assert_eq!(m.automatiques, [BIGRAMME]);
+    let e = sortie("bigramme_c.pdf");
+    pdf::enregistrer(&mut m.remplir_document(&contexte(), &[], &images(), false).unwrap(), &e).unwrap();
+    assert!(ecart(&a, &e) < 0.05);
 }
 
 fn ecart(a: &Path, b: &Path) -> f64 {

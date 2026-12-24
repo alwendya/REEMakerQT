@@ -661,3 +661,8 @@ mod tests {
         assert_eq!(Traitement { numeros: Some((5, 3)), prefixe: "A".into(), format: Some(Format::Png), ..Default::default() }.nom(Path::new("x.jpg"), 2), "A007.png");
     }
 }
+
+/// Retire d'un nom de fichier les caractères refusés par Windows.
+pub fn nom_valide(t: &str) -> String {
+    t.chars().map(|c| if c.is_control() || r#"<>:"/\|?*"#.contains(c) { '-' } else { c }).collect::<String>().trim().trim_end_matches('.').to_string()
+}
