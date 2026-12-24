@@ -3129,7 +3129,7 @@ dependencies = [
 
 [[package]]
 name = "reemaker"
-version = "7.2.0"
+version = "7.4.0"
 dependencies = [
  "ab_glyph",
  "anyhow",

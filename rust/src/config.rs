@@ -134,20 +134,9 @@ pub struct Dossiers {
     pub racine: PathBuf,
 }
 
-const MODELES_SCRIPT: [(&str, &[u8]); 4] = [
-    ("Page de garde Cruas BPA-BPD.txt", include_bytes!("../assets/PDG_modele/Page de garde Cruas BPA-BPD.txt")),
-    ("Page de garde Cruas BPA.txt", include_bytes!("../assets/PDG_modele/Page de garde Cruas BPA.txt")),
-    ("page de garde standard BPA-BPD.txt", include_bytes!("../assets/PDG_modele/page de garde standard BPA-BPD.txt")),
-    ("page de garde standard BPA.txt", include_bytes!("../assets/PDG_modele/page de garde standard BPA.txt")),
-];
-
-const MODELES_PDF: [(&str, &[u8]); 6] = [
+const MODELES_PDF: [(&str, &[u8]); 2] = [
     ("Page de garde simple.pdf", include_bytes!("../assets/PDG_pdf/Page de garde simple.pdf")),
     ("Page de garde simple (source Word).docx", include_bytes!("../assets/PDG_pdf/Page de garde simple (source Word).docx")),
-    ("Page de garde Cruas BPA-BPD.pdf", include_bytes!("../assets/PDG_pdf/Page de garde Cruas BPA-BPD.pdf")),
-    ("Page de garde Cruas BPA.pdf", include_bytes!("../assets/PDG_pdf/Page de garde Cruas BPA.pdf")),
-    ("page de garde standard BPA-BPD.pdf", include_bytes!("../assets/PDG_pdf/page de garde standard BPA-BPD.pdf")),
-    ("page de garde standard BPA.pdf", include_bytes!("../assets/PDG_pdf/page de garde standard BPA.pdf")),
 ];
 
 impl Dossiers {
@@ -190,8 +179,8 @@ impl Dossiers {
         let _ = std::fs::remove_file(&temoin);
         let logo: [(&str, &[u8]); 1] = [("logoedf.png", include_bytes!("../assets/images/logoedf.png"))];
         for (d, fichiers) in [
-            (self.scripts(), &MODELES_SCRIPT[..]),
-            (self.scripts_utilisateur(), &[]),
+            (self.scripts(), &[][..]),
+            (self.scripts_utilisateur(), &[][..]),
             (self.modeles_pdf(), &MODELES_PDF[..]),
             (self.images(), &logo[..]),
         ] {
@@ -236,6 +225,8 @@ pub struct Config {
     pub marge_verticale: f64,
     pub texte_annule: String,
     pub ouvrir_apres: bool,
+    /// Laisse modifiables les champs de formulaire de la page de garde.
+    pub champs_modifiables: bool,
     pub reparer: bool,
     pub chercher_maj: bool,
     pub preversions: bool,
@@ -278,6 +269,7 @@ impl Config {
             marge_verticale: n("MargeVertical", 15.0),
             texte_annule: t("FolioAnnule", "Folio annulé"),
             ouvrir_apres: b("OuvrirApres", true),
+            champs_modifiables: b("ChampsModifiables", true),
             reparer: b("Reparer", true),
             chercher_maj: b("ChercherMiseAJour", true),
             preversions: b("Preversions", false),
@@ -303,6 +295,7 @@ impl Config {
             ("MargeVertical".into(), self.marge_verticale.to_string()),
             ("FolioAnnule".into(), self.texte_annule.clone()),
             ("OuvrirApres".into(), b(self.ouvrir_apres)),
+            ("ChampsModifiables".into(), b(self.champs_modifiables)),
             ("Reparer".into(), b(self.reparer)),
             ("ChercherMiseAJour".into(), b(self.chercher_maj)),
             ("Preversions".into(), b(self.preversions)),

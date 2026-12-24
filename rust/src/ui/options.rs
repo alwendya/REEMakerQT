@@ -123,6 +123,7 @@ impl App {
                         ("max=10", "nombre maximal de caractères"),
                         ("defaut=texte", "réponse proposée"),
                         ("aide=texte", "aide affichée au survol"),
+                        ("ordre=1", "pose la question avant les autres, par numéro croissant"),
                     ] {
                         ui.monospace(o);
                         ui.label(t);
@@ -130,7 +131,9 @@ impl App {
                     }
                 });
                 ui.add_space(6.0);
-                ui.label("Un formulaire PDF convient aussi : les champs nommés comme les balises sont remplis, les autres deviennent des questions. Écrivez chaque balise d'un seul tenant, sur une seule ligne.");
+                ui.label("Un formulaire PDF convient aussi : les champs nommés comme les balises sont remplis, les autres deviennent des questions. Ils restent modifiables dans le document folioté, sauf si vous décochez « Garder les champs modifiables » à l'étape « Page de garde ». Écrivez chaque balise d'un seul tenant, sur une seule ligne.");
+                ui.add_space(6.0);
+                ui.label("Les questions suivent la page, de haut en bas puis de gauche à droite. Celles qui portent ordre=1, ordre=2... passent avant les autres.");
                 ui.add_space(14.0);
                 theme::titre(ui, "Mode avancé");
                 ui.label("Il ajoute les pages de garde scriptées, compatibles avec vos fichiers .txt, leur éditeur, ainsi que les outils PDF, images et texte. Un script peut être exporté en PDF modèle pour servir dans le mode simplifié.");
