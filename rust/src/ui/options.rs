@@ -135,6 +135,9 @@ impl App {
                 ui.add_space(6.0);
                 ui.label("Les questions suivent la page, de haut en bas puis de gauche à droite. Celles qui portent ordre=1, ordre=2... passent avant les autres.");
                 ui.add_space(14.0);
+                theme::titre(ui, "Réutiliser une saisie");
+                ui.label("À l'étape « Page de garde », « Enregistrer la saisie » garde vos réponses sur ce poste sous le nom « Nom du site - Référence du REE - Indice ». « Catalogue... » permet de les retrouver, de les reprendre ou de les supprimer. Si le modèle a changé entre-temps, REEMaker signale les réponses qu'il n'a pas pu reprendre.");
+                ui.add_space(14.0);
                 theme::titre(ui, "Mode avancé");
                 ui.label("Il ajoute les pages de garde scriptées, compatibles avec vos fichiers .txt, leur éditeur, ainsi que les outils PDF, images et texte. Un script peut être exporté en PDF modèle pour servir dans le mode simplifié.");
                 ui.add_space(14.0);

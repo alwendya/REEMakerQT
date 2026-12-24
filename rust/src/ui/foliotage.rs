@@ -55,6 +55,12 @@ impl Contenu {
             Contenu::Script(s) => &s.avertissements,
         }
     }
+    fn demande_bigramme(&self) -> bool {
+        match self {
+            Contenu::Pdf(m) => m.automatiques.contains(&crate::modele::BIGRAMME),
+            Contenu::Script(s) => s.commandes().any(|c| c.cles.iter().any(|k| k.1.contains("{Bigramme}"))),
+        }
+    }
     fn dessiner(&self, doc: &mut Document, ctx: &Contexte, rep: &[String], images: &Images, garder: bool) -> Result<Vec<ObjectId>> {
         match self {
             Contenu::Pdf(m) => m.remplir(doc, ctx, rep, images, garder),
@@ -75,11 +81,13 @@ pub struct Garde {
     pdfs: Vec<PathBuf>,
     integres: Vec<PathBuf>,
     personnels: Vec<PathBuf>,
-    choix: Option<PathBuf>,
+    pub(super) choix: Option<PathBuf>,
     pub contenu: Option<Contenu>,
-    questions: Vec<Question>,
-    reponses: Vec<String>,
-    erreur: Option<String>,
+    pub(super) questions: Vec<Question>,
+    pub(super) reponses: Vec<String>,
+    /// Nom et réponses de la dernière saisie enregistrée ou reprise.
+    pub(super) enregistree: Option<(String, Vec<String>)>,
+    pub(super) erreur: Option<String>,
     version: u64,
     apercu: Apercu,
 }
@@ -95,10 +103,11 @@ pub struct Etat {
     saisie_annulees: String,
     page_vue: Option<usize>,
     tranches: [bool; 10],
-    garde: Garde,
+    pub(super) garde: Garde,
     tampon: Apercu,
     dossier: Option<PathBuf>,
-    nom_sortie: Option<String>,
+    pub(super) nom_sortie: Option<String>,
+    pub(super) catalogue: Option<super::catalogue::Vue>,
     resultat: Vec<PathBuf>,
 }
 
@@ -124,6 +133,7 @@ impl Etat {
                 contenu: None,
                 questions: Vec::new(),
                 reponses: Vec::new(),
+                enregistree: None,
                 erreur: None,
                 version: 0,
                 apercu: Apercu::default(),
@@ -131,6 +141,7 @@ impl Etat {
             tampon: Apercu::default(),
             dossier: None,
             nom_sortie: None,
+            catalogue: None,
             resultat: Vec::new(),
         }
     }
@@ -185,6 +196,7 @@ impl App {
         let (c, e) = (&self.cfg, &self.foliotage);
         Foliotage {
             site: c.site.clone(),
+            bigramme: c.bigramme.clone(),
             reference: c.reference.clone(),
             indice: c.indice.clone(),
             premier_folio: c.premier_folio,
@@ -218,6 +230,10 @@ impl App {
             if t.trim().is_empty() {
                 v.push((1, format!("Renseignez {n}.")));
             }
+        }
+        let demande = e.garde.source != Source::Aucune && e.garde.contenu.as_ref().is_some_and(Contenu::demande_bigramme);
+        if demande && c.bigramme.trim().is_empty() {
+            v.push((1, "Renseignez le bigramme du site : la page de garde l'utilise.".into()));
         }
         let t = self.tranches_choisies();
         if t.is_empty() {
@@ -282,6 +298,7 @@ impl App {
             3 => self.etape_garde(ui),
             _ => self.etape_generer(ui, &manques),
         });
+        self.fenetre_catalogue(ui.ctx());
     }
 
     fn etape_procedure(&mut self, ui: &mut Ui) {
@@ -350,7 +367,10 @@ impl App {
     fn saisie_informations(&mut self, ui: &mut Ui) {
         let c = &mut self.cfg;
         theme::titre(ui, "Tampon");
-        champ(ui, "Nom du site", &mut c.site, 300.0);
+        ui.horizontal(|ui| {
+            champ(ui, "Nom du site", &mut c.site, 300.0);
+            champ(ui, "Bigramme", &mut c.bigramme, 70.0).on_hover_text("Les deux lettres du site, à placer dans une page de garde avec {Bigramme}");
+        });
         ui.horizontal(|ui| {
             if champ(ui, "Référence du REE", &mut c.reference, 300.0).changed() {
                 self.foliotage.nom_sortie = None;
@@ -359,7 +379,10 @@ impl App {
                 self.foliotage.nom_sortie = None;
             }
         });
-        for t in [&mut c.site, &mut c.reference, &mut c.indice] {
+        if let Some((i, _)) = c.bigramme.char_indices().nth(2) {
+            c.bigramme.truncate(i);
+        }
+        for t in [&mut c.site, &mut c.bigramme, &mut c.reference, &mut c.indice] {
             if t.chars().any(char::is_lowercase) {
                 *t = t.to_uppercase();
             }
@@ -576,7 +599,7 @@ impl App {
 
     fn vider_garde(&mut self) {
         let g = &mut self.foliotage.garde;
-        (g.choix, g.contenu, g.erreur) = (None, None, None);
+        (g.choix, g.contenu, g.erreur, g.enregistree) = (None, None, None, None);
         g.questions.clear();
         g.reponses.clear();
         g.apercu.oublier();
@@ -642,6 +665,7 @@ impl App {
             theme::carte(g, |ui| {
                 ui.set_min_size(ui.available_size());
                 self.choix_modele(ui);
+                self.barre_catalogue(ui);
                 ui.separator();
                 egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| self.poser_questions(ui));
             });
@@ -899,7 +923,7 @@ impl App {
                 ui.end_row();
             };
             l("Procédure", e.ouvert.as_ref().map_or("aucune".into(), |o| nom(&o.chemin)));
-            l("Site", f.site.clone());
+            l("Site", if f.bigramme.is_empty() { f.site.clone() } else { format!("{} ({})", f.site, f.bigramme) });
             l("Référence", format!("{} indice {}", f.reference, f.indice));
             l("Pages foliotées", format!("{d} à {fin}, folios {} à {dernier}", f.premier_folio));
             l("Folios annulés", match e.annulees.range(d..=fin.max(d)).count() { 0 => "aucun".into(), n => format!("{n}") });

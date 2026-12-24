@@ -416,8 +416,11 @@ impl Script {
     }
 }
 
+/// Variables du foliotage, dans l'ordre de `modele::BALISES`.
+pub const VARIABLES: [&str; 5] = ["{Site}", "{Bigramme}", "{NumeroTranche}", "{ReferenceREE}", "{IndiceREE}"];
+
 fn dynamique(t: &str) -> bool {
-    t.contains("%%") || ["{Site}", "{NumeroTranche}", "{ReferenceREE}", "{IndiceREE}"].iter().any(|v| t.contains(v))
+    t.contains("%%") || VARIABLES.iter().any(|v| t.contains(v))
 }
 
 /// Écrit un champ de formulaire. La commande d'origine est gardée dans la clé
@@ -564,6 +567,7 @@ impl Peintre<'_> {
         let mut t = t
             .replace("{RetourLigne}", "\n")
             .replace("{Site}", &c.site)
+            .replace("{Bigramme}", &c.bigramme)
             .replace("{NumeroTranche}", &c.tranche)
             .replace("{ReferenceREE}", &c.reference)
             .replace("{IndiceREE}", &c.indice);

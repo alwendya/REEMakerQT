@@ -22,6 +22,7 @@ copie de l'ancien dossier le temps de vos essais.
 | `PDG_modele` | scripts repris d'une ancienne version, vide au départ |
 | `PDG_utilisateur` | vos scripts |
 | `Img_resource` | images utilisées par les scripts |
+| `Catalogue` | saisies de page de garde enregistrées, une par fichier `.json` |
 
 ## Les deux modes
 
@@ -79,7 +80,7 @@ version. La recherche suit le proxy et les certificats réglés dans Windows.
 2. Placez des balises entre accolades là où le texte doit changer.
 3. Exportez en PDF, puis « Ajouter un PDF... » à l'étape « Page de garde ».
 
-Balises remplies par le foliotage : `{Site}`, `{NumeroTranche}`, `{ReferenceREE}`, `{IndiceREE}`,
+Balises remplies par le foliotage : `{Site}`, `{Bigramme}`, `{NumeroTranche}`, `{ReferenceREE}`, `{IndiceREE}`,
 `{Cycle}`, `{PremierFolio}`, `{DernierFolio}`, `{NombreFolios}`, `{DateDuJour}`.
 
 Toute autre balise devient une question : `{Chargé d'essais}` affiche un champ du même nom.
@@ -125,6 +126,20 @@ contenu, décochez « Garder les champs modifiables » à l'étape « Page de ga
 - Si la procédure a déjà un champ du même nom, celui de la page de garde est renommé.
 - Les boutons d'action du modèle ne sont pas repris.
 
+## Catalogue des saisies
+
+À l'étape « Page de garde », « Enregistrer la saisie » garde les réponses dans le dossier `Catalogue`,
+sous le nom `Nom du site - Référence du REE - Indice.json`. Rien n'est envoyé sur le réseau.
+« Catalogue... » permet de chercher une saisie, de la reprendre ou de la supprimer.
+
+- Si ce nom existe déjà, REEMaker propose de remplacer la saisie ou de garder les deux ; la date les
+  distingue. Les caractères refusés par Windows deviennent des tirets dans le nom du fichier.
+- La reprise ramène les réponses et le modèle utilisé. Elle ne change le site, le bigramme, la
+  référence et l'indice que si vous le demandez.
+- Les réponses sont retrouvées par le libellé des questions. Si le modèle a changé, REEMaker liste
+  les réponses qu'il n'a pas pu reprendre et les questions nouvelles.
+- Les fichiers se copient d'un poste à l'autre.
+
 ## Différences avec la version Qt
 
 - Le tampon se place toujours dans le coin visible de la page, y compris si elle est tournée ou
@@ -154,6 +169,7 @@ Les tests des modules se lancent avec `cargo test --workspace`. Depuis Linux, av
 | `modules/` | bibliothèques reprises de PDF Toolkit, voir `modules/README.md` |
 | `src/maj.rs` | recherche, contrôle et installation des mises à jour |
 | `src/config.rs` | réglages et dossiers |
+| `src/catalogue.rs` | saisies de page de garde enregistrées |
 | `src/ui/` | interface (egui) |
 
 ### Publier une version

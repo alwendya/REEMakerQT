@@ -51,6 +51,7 @@ pub struct Tranche {
 #[derive(Clone, Debug)]
 pub struct Foliotage {
     pub site: String,
+    pub bigramme: String,
     pub reference: String,
     pub indice: String,
     pub premier_folio: i64,
@@ -71,6 +72,7 @@ pub struct Foliotage {
 #[derive(Clone, Debug, Default)]
 pub struct Contexte {
     pub site: String,
+    pub bigramme: String,
     pub tranche: String,
     pub reference: String,
     pub indice: String,
@@ -100,6 +102,7 @@ impl Foliotage {
         let dernier = self.premier_folio + (f - d) as i64;
         Contexte {
             site: self.site.clone(),
+            bigramme: self.bigramme.clone(),
             tranche: t.numero.to_string(),
             reference: self.reference.clone(),
             indice: self.indice.clone(),

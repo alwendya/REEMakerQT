@@ -166,6 +166,10 @@ impl Dossiers {
     pub fn images(&self) -> PathBuf {
         self.racine.join("Img_resource")
     }
+    /// Saisies de page de garde enregistrées, créé à la première.
+    pub fn catalogue(&self) -> PathBuf {
+        self.racine.join("Catalogue")
+    }
     pub fn ini(&self) -> PathBuf {
         self.racine.join("REEMAKER.ini")
     }
@@ -213,6 +217,7 @@ pub fn lister(dossier: &Path, extension: &str) -> Vec<PathBuf> {
 pub struct Config {
     pub avance: bool,
     pub site: String,
+    pub bigramme: String,
     pub reference: String,
     pub indice: String,
     pub premier_folio: i64,
@@ -257,6 +262,7 @@ impl Config {
         Config {
             avance: b("ModeAvance", false),
             site: t("TAMPON_NomDuSite", ""),
+            bigramme: t("BigrammeSite", ""),
             reference: t("TAMPON_ReferenceREE", ""),
             indice: t("TAMPON_Indice", ""),
             premier_folio: n("Folio_premier_numero", 3.0) as i64,
@@ -286,6 +292,7 @@ impl Config {
         let mut e = vec![
             ("ModeAvance".to_string(), b(self.avance)),
             ("TAMPON_NomDuSite".into(), self.site.clone()),
+            ("BigrammeSite".into(), self.bigramme.clone()),
             ("TAMPON_ReferenceREE".into(), self.reference.clone()),
             ("TAMPON_Indice".into(), self.indice.clone()),
             ("Folio_premier_numero".into(), self.premier_folio.to_string()),
@@ -341,6 +348,7 @@ mod tests {
         assert_eq!(c.coin, Coin::BasGauche);
         assert_eq!(c.style, StyleTampon::Classique);
         assert_eq!(c.couleurs[3], Couleur(255, 0, 0));
+        c.bigramme = "SE".into();
         c.reference = "été=\"C:\\x\" abc é1 ".into();
         let p = std::env::temp_dir().join(format!("reemaker_{}.ini", std::process::id()));
         c.enregistrer(&p).unwrap();
@@ -349,5 +357,6 @@ mod tests {
         assert_eq!(r.reference, c.reference);
         assert_eq!(r.texte_annule, c.texte_annule);
         assert_eq!(r.site, c.site);
+        assert_eq!(r.bigramme, "SE");
     }
 }

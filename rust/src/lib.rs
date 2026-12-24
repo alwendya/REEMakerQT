@@ -4,6 +4,7 @@
 //! La bibliothèque contient tout le moteur ; `ui` contient l'interface egui.
 
 pub mod canvas;
+pub mod catalogue;
 pub mod config;
 mod largeurs14;
 pub mod maj;

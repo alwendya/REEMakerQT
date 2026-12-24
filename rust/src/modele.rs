@@ -10,7 +10,7 @@ use crate::canvas::{ajuster, couper, nb, AlignH, AlignV, Canvas, Couleur, Rect};
 use crate::largeurs14 as l14;
 use crate::pdf::{self, attribut, dict_de, resoudre, Geometrie};
 use crate::polices::{JeuPolices, Police};
-use crate::script::{cp1252, variables, Cmd, Genre, Images, Peintre, Question, Script};
+use crate::script::{cp1252, variables, Cmd, Genre, Images, Peintre, Question, Script, VARIABLES};
 use crate::tampon::Contexte;
 use anyhow::{anyhow, Result};
 use lopdf::content::{Content, Operation};
@@ -35,8 +35,9 @@ fn mul(a: Mat, b: Mat) -> Mat {
 const IDENTITE: Mat = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
 
 /// Valeurs fournies par le foliotage, et leur description pour l'aide.
-pub const BALISES: [(&str, &str); 9] = [
+pub const BALISES: [(&str, &str); 10] = [
     ("Site", "nom du site"),
+    ("Bigramme", "bigramme du site"),
     ("NumeroTranche", "numéro de la tranche"),
     ("ReferenceREE", "référence du REE"),
     ("IndiceREE", "indice du REE"),
@@ -47,21 +48,25 @@ pub const BALISES: [(&str, &str); 9] = [
     ("DateDuJour", "date de génération"),
 ];
 
-fn cle(nom: &str) -> String {
+/// Rang de `{Bigramme}` dans [`BALISES`].
+pub const BIGRAMME: usize = 1;
+
+pub(crate) fn cle(nom: &str) -> String {
     nom.nfd().filter(|c| c.is_ascii_alphanumeric()).collect::<String>().to_lowercase()
 }
 
 fn balise_auto(nom: &str) -> Option<usize> {
     Some(match cle(nom).as_str() {
         "site" | "nomdusite" | "nomsite" => 0,
-        "tranche" | "numerotranche" | "numerodetranche" | "ntranche" => 1,
-        "ree" | "referenceree" | "referenceduree" | "refree" => 2,
-        "indice" | "indiceree" | "indiceduree" => 3,
-        "cycle" => 4,
-        "premierfolio" => 5,
-        "dernierfolio" => 6,
-        "nombrefolios" | "nombredefolios" => 7,
-        "datedujour" => 8,
+        "bigramme" | "bigrammesite" | "bigrammedusite" => BIGRAMME,
+        "tranche" | "numerotranche" | "numerodetranche" | "ntranche" => 2,
+        "ree" | "referenceree" | "referenceduree" | "refree" => 3,
+        "indice" | "indiceree" | "indiceduree" => 4,
+        "cycle" => 5,
+        "premierfolio" => 6,
+        "dernierfolio" => 7,
+        "nombrefolios" | "nombredefolios" => 8,
+        "datedujour" => 9,
         _ => return None,
     })
 }
@@ -69,13 +74,14 @@ fn balise_auto(nom: &str) -> Option<usize> {
 fn valeur_auto(i: usize, c: &Contexte) -> String {
     match i {
         0 => c.site.clone(),
-        1 => c.tranche.clone(),
-        2 => c.reference.clone(),
-        3 => c.indice.clone(),
-        4 => c.cycle.clone(),
-        5 => c.premier_folio.clone(),
-        6 => c.dernier_folio.clone(),
-        7 => c.nombre_folios.clone(),
+        BIGRAMME => c.bigramme.clone(),
+        2 => c.tranche.clone(),
+        3 => c.reference.clone(),
+        4 => c.indice.clone(),
+        5 => c.cycle.clone(),
+        6 => c.premier_folio.clone(),
+        7 => c.dernier_folio.clone(),
+        8 => c.nombre_folios.clone(),
         _ => chrono::Local::now().format("%d/%m/%Y").to_string(),
     }
 }
@@ -434,7 +440,7 @@ impl Modele {
                 self.questions.push(q);
                 self.questions.len() - 1
             });
-            for (i, b) in ["{Site}", "{NumeroTranche}", "{ReferenceREE}", "{IndiceREE}"].iter().enumerate() {
+            for (i, b) in VARIABLES.iter().enumerate() {
                 if cmd.lire("texte").is_some_and(|t| t.contains(b)) && !self.automatiques.contains(&i) {
                     self.automatiques.push(i);
                 }
