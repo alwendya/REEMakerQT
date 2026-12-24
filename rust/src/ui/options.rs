@@ -131,7 +131,7 @@ impl App {
                     }
                 });
                 ui.add_space(6.0);
-                ui.label("Un formulaire PDF convient aussi : les champs nommés comme les balises sont remplis, les autres deviennent des questions. Écrivez chaque balise d'un seul tenant, sur une seule ligne.");
+                ui.label("Un formulaire PDF convient aussi : les champs nommés comme les balises sont remplis, les autres deviennent des questions. Ils restent modifiables dans le document folioté, sauf si vous décochez « Garder les champs modifiables » à l'étape « Page de garde ». Écrivez chaque balise d'un seul tenant, sur une seule ligne.");
                 ui.add_space(6.0);
                 ui.label("Les questions suivent la page, de haut en bas puis de gauche à droite. Celles qui portent ordre=1, ordre=2... passent avant les autres.");
                 ui.add_space(14.0);

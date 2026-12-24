@@ -4,7 +4,7 @@
 //! * des balises `{...}` écrites dans le texte (Word, LibreOffice...) :
 //!   `{Site}`, `{Référence REE}`, ou n'importe quel libellé qui devient alors
 //!   une question posée à l'utilisateur ;
-//! * des champs de formulaire PDF, remplis puis aplatis.
+//! * des champs de formulaire PDF, préremplis puis gardés modifiables, ou aplatis.
 
 use crate::canvas::{ajuster, couper, nb, AlignH, AlignV, Canvas, Couleur, Rect};
 use crate::largeurs14 as l14;
@@ -143,7 +143,23 @@ enum GenreChamp {
     Script(Box<crate::script::Commande>, Option<usize>),
     Texte { source: SourceTexte, da: String, align: AlignH, multi: bool, cases: usize, police: Police },
     Case { question: usize, etat: String },
+    /// Emplacement de signature encore vide.
+    Signature,
     Ignorer,
+}
+
+impl Champ {
+    /// Champ que l'utilisateur pourra encore modifier dans le document produit.
+    fn gardable(&self) -> bool {
+        !matches!(self.genre, GenreChamp::Ignorer | GenreChamp::Script(_, None))
+    }
+    /// Largeur et hauteur du champ une fois redressé.
+    fn taille(&self) -> (f64, f64) {
+        if self.rotation % 180 == 0 { (self.rect.l, self.rect.h) } else { (self.rect.h, self.rect.l) }
+    }
+    fn matrice(&self) -> Mat {
+        Geometrie { zone: self.rect, rotation: self.rotation }.matrice()
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -499,19 +515,31 @@ impl Modele {
                     champ.genre = GenreChamp::Case { question: i, etat: "oui".into() };
                 }
             }
+            b"Sig" if herite(b"V").is_none() => champ.genre = GenreChamp::Signature,
             _ => {}
         }
         champ
     }
 
-    /// Remplit le modèle et ajoute ses pages aux objets de `dest`.
-    pub fn remplir(&self, dest: &mut Document, ctx: &Contexte, reponses: &[String], images: &Images) -> Result<Vec<ObjectId>> {
-        let doc = self.remplir_document(ctx, reponses, images)?;
+    /// Le modèle a des champs que `garder` laisserait modifiables.
+    pub fn a_des_champs(&self) -> bool {
+        self.pages.iter().flat_map(|p| &p.champs).any(|c| match &c.genre {
+            GenreChamp::Ignorer => false,
+            GenreChamp::Script(_, q) => q.is_some(),
+            _ => true,
+        })
+    }
+
+    /// Remplit le modèle et ajoute ses pages aux objets de `dest`. Avec `garder`,
+    /// les champs de formulaire restent modifiables ; sinon ils sont aplatis.
+    pub fn remplir(&self, dest: &mut Document, ctx: &Contexte, reponses: &[String], images: &Images, garder: bool) -> Result<Vec<ObjectId>> {
+        let doc = self.remplir_document(ctx, reponses, images, garder)?;
         pdf::importer_pages(dest, doc)
     }
 
-    pub fn remplir_document(&self, ctx: &Contexte, reponses: &[String], images: &Images) -> Result<Document> {
+    pub fn remplir_document(&self, ctx: &Contexte, reponses: &[String], images: &Images, garder: bool) -> Result<Document> {
         let mut doc = self.doc.clone();
+        let mut formulaire = Formulaire::default();
         let mut jeu = JeuPolices::nouveau();
         let vars = variables(&self.questions, reponses);
         let valeur = |s: &Source| match s {
@@ -527,9 +555,17 @@ impl Modele {
             }
             let mut retirees = Vec::new();
             for c in &p.champs {
-                retirees.push(c.id);
+                let garde = garder && c.rect.l > 4.0 && c.rect.h > 0.0;
+                if !(garde && c.gardable()) {
+                    retirees.push(c.id);
+                }
                 match &c.genre {
                     GenreChamp::Ignorer => {}
+                    GenreChamp::Signature => {
+                        if garde {
+                            formulaire.widgets.push(c.id);
+                        }
+                    }
                     GenreChamp::Script(cmd, q) => {
                         let mut cmd = (**cmd).clone();
                         let haut = geo.zone.y + geo.zone.h;
@@ -541,6 +577,35 @@ impl Modele {
                         }
                         let rep = q.map(|i| valeur(&Source::Question(i)));
                         let mut peintre = Peintre { doc: &mut doc, jeu: &mut jeu, ctx, variables: &vars, images, cache: HashMap::new(), haut, reperes: false };
+                        if let (true, Some(rep)) = (garde, &rep) {
+                            // Dessiné aux coordonnées de la page : la zone du champ sert de cadre.
+                            let vue = |cv: Canvas, doc: &mut Document, jeu: &JeuPolices, marge: f64| {
+                                let r = Rect::new(c.rect.x - marge, c.rect.y - marge, c.rect.l + 2.0 * marge, c.rect.h + 2.0 * marge);
+                                (cv.en_apparence(doc, jeu, r, IDENTITE), r)
+                            };
+                            if cmd.cmd == Cmd::CheckboxQuestion {
+                                let [on, off] = ["oui", "non"].map(|v| {
+                                    let mut cv = Canvas::default();
+                                    peintre.commande(&mut cv, &cmd, Some(v));
+                                    vue(cv, peintre.doc, peintre.jeu, cmd.nombre("epaisseur", 1.0) / 2.0)
+                                });
+                                peintre.doc.get_dictionary_mut(c.id)?.set("Rect", pdf::objet_rect(on.1));
+                                formulaire.cocher(peintre.doc, c.id, b"Oui", rep.trim().eq_ignore_ascii_case("oui"), on.0, off.0)?;
+                            } else {
+                                let t = peintre.substituer(rep).trim().to_string();
+                                let (police, max, multi) = (cmd.police(), cmd.nombre("taillepolice", 10.0), cmd.cmd == Cmd::TexteMultiQuestion);
+                                let cases = if multi { 0 } else { cmd.entier("split", 0).clamp(0, 500) as usize };
+                                let reduit = cases < 2 && !t.is_empty() && ajuster(police, &t, c.rect.l, c.rect.h, max, multi).0 < max - 0.01;
+                                let mut cv = Canvas::default();
+                                cv.contenu.push_str("/Tx BMC\nq\n");
+                                peintre.commande(&mut cv, &cmd, Some(rep));
+                                cv.contenu.push_str("Q\nEMC\n");
+                                let (forme, _) = vue(cv, peintre.doc, peintre.jeu, 0.0);
+                                let style = StyleChamp { taille: if reduit { 0.0 } else { max }, couleur: cmd.couleur("", ctx), cases };
+                                formulaire.ecrire(peintre.doc, c.id, &t, &style, forme)?;
+                            }
+                            continue;
+                        }
                         // Les formes passent sous le contenu fixe, les textes dessus.
                         let cv = if cmd.cmd == Cmd::RectangleRemplis { &mut avant } else { &mut apres };
                         peintre.commande(cv, &cmd, rep.as_deref());
@@ -550,11 +615,40 @@ impl Modele {
                             SourceTexte::Valeur(s) => valeur(s),
                             SourceTexte::Gabarit(g) => self.gabarit(g, &valeur),
                         };
-                        let (l, h) = orienter(&mut apres, c);
-                        self.fond_champ(&doc, c.id, &mut apres, l, h);
-                        apres.fond(couleur_da(da));
-                        dessiner_champ(&mut doc, &mut jeu, &mut apres, *police, taille_da(da), &t, l, h, *align, *multi, *cases);
-                        apres.contenu.push_str("Q\n");
+                        let mut cv = Canvas::default();
+                        let (l, h) = if garde { c.taille() } else { orienter(&mut cv, c) };
+                        self.fond_champ(&doc, c.id, &mut cv, l, h);
+                        if garde {
+                            cv.contenu.push_str("/Tx BMC\nq\n");
+                        }
+                        cv.fond(couleur_da(da));
+                        let max = taille_da(da);
+                        let taille = dessiner_champ(&mut doc, &mut jeu, &mut cv, *police, max, &t, l, h, *align, *multi, *cases);
+                        cv.contenu.push_str("Q\n");
+                        if garde {
+                            cv.contenu.push_str("EMC\n");
+                            let forme = cv.en_apparence(&mut doc, &jeu, Rect::new(0.0, 0.0, l, h), c.matrice());
+                            // Un texte déjà réduit pour tenir doit le rester une fois retouché.
+                            let taille = if taille < max - 0.01 { 0.0 } else { corps_da(da) };
+                            formulaire.ecrire(&mut doc, c.id, &t, &StyleChamp { taille, couleur: couleur_da(da), cases: *cases }, forme)?;
+                        } else {
+                            apres.ajouter(cv);
+                        }
+                    }
+                    GenreChamp::Case { question, etat } if garde => {
+                        let (l, h) = c.taille();
+                        let [on, off] = [true, false].map(|coche| {
+                            let mut cv = Canvas::default();
+                            self.fond_champ(&doc, c.id, &mut cv, l, h);
+                            if coche {
+                                cv.trait_(Couleur::NOIR, 1.0);
+                                cv.croix(Rect::new(0.0, 0.0, l, h));
+                            }
+                            cv.en_apparence(&mut doc, &jeu, Rect::new(0.0, 0.0, l, h), c.matrice())
+                        });
+                        let nom = doc.get_dictionary(c.id).ok().and_then(|d| nom_actif(&doc, d)).unwrap_or_else(|| b"Oui".to_vec());
+                        let coche = valeur(&Source::Question(*question)).trim().eq_ignore_ascii_case(etat);
+                        formulaire.cocher(&mut doc, c.id, &nom, coche, on, off)?;
                     }
                     GenreChamp::Case { question, etat } => {
                         let (l, h) = orienter(&mut apres, c);
@@ -594,7 +688,7 @@ impl Modele {
             }
         }
         jeu.terminer(&mut doc)?;
-        doc.catalog_mut()?.remove(b"AcroForm");
+        formulaire.terminer(&mut doc)?;
         Ok(doc)
     }
 
@@ -628,7 +722,7 @@ impl Modele {
         }
         if let Some(c) = couleur(b"BC") {
             cv.trait_(c, 1.0);
-            cv.rectangle(Rect::new(0.0, 0.0, l, h), "S");
+            cv.rectangle(Rect::new(0.5, 0.5, l - 1.0, h - 1.0), "S");
         }
     }
 
@@ -774,8 +868,12 @@ fn ecrire_ops(cv: &mut Canvas, operations: Vec<Operation>) {
 
 /// Nom de l'état « coché » d'une case ou d'un bouton radio.
 fn etat_actif(doc: &Document, d: &Dictionary) -> Option<String> {
-    let n = dict_de(doc, dict_de(doc, d, b"AP")?, b"N")?;
-    n.iter().map(|(k, _)| k).find(|k| k.as_slice() != b"Off").map(|k| String::from_utf8_lossy(k).into_owned())
+    nom_actif(doc, d).map(|k| String::from_utf8_lossy(&k).into_owned())
+}
+
+fn nom_actif(doc: &Document, d: &Dictionary) -> Option<Vec<u8>> {
+    let n = resoudre(doc, dict_de(doc, d, b"AP")?.get(b"N").ok()?).as_dict().ok()?;
+    n.iter().map(|(k, _)| k).find(|k| k.as_slice() != b"Off").cloned()
 }
 
 /// Place l'origine dans le coin du champ, redressé selon sa rotation.
@@ -792,9 +890,9 @@ fn orienter(cv: &mut Canvas, c: &Champ) -> (f64, f64) {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn dessiner_champ(doc: &mut Document, jeu: &mut JeuPolices, cv: &mut Canvas, p: Police, max: f64, t: &str, l: f64, h: f64, align: AlignH, multi: bool, cases: usize) {
+fn dessiner_champ(doc: &mut Document, jeu: &mut JeuPolices, cv: &mut Canvas, p: Police, max: f64, t: &str, l: f64, h: f64, align: AlignH, multi: bool, cases: usize) -> f64 {
     if t.trim().is_empty() {
-        return;
+        return max;
     }
     if cases > 1 {
         let pas = l / cases as f64;
@@ -802,16 +900,22 @@ fn dessiner_champ(doc: &mut Document, jeu: &mut JeuPolices, cv: &mut Canvas, p: 
         for (i, c) in t.chars().take(cases).enumerate() {
             cv.bloc_texte(doc, jeu, p, taille, Rect::new(i as f64 * pas, 0.0, pas, h), AlignH::Milieu, AlignV::Centre, &[c.to_string()]);
         }
-        return;
+        return max;
     }
     let r = Rect::new(2.0, 0.0, l - 4.0, h);
     let (taille, lignes) = ajuster(p, t, r.l, r.h, max, multi);
     cv.bloc_texte(doc, jeu, p, taille, r, align, if multi { AlignV::Haut } else { AlignV::Centre }, &lignes);
+    taille
+}
+
+/// Taille écrite dans `/DA`, 0 si elle est automatique.
+fn corps_da(da: &str) -> f64 {
+    let m: Vec<&str> = da.split_whitespace().collect();
+    m.iter().position(|t| *t == "Tf").and_then(|i| m.get(i.checked_sub(1)?)?.parse().ok()).unwrap_or(0.0)
 }
 
 fn taille_da(da: &str) -> f64 {
-    let m: Vec<&str> = da.split_whitespace().collect();
-    let t = m.iter().position(|t| *t == "Tf").and_then(|i| m.get(i.checked_sub(1)?)?.parse().ok()).unwrap_or(0.0);
+    let t = corps_da(da);
     if t > 0.0 { t } else { 12.0 }
 }
 
@@ -839,6 +943,188 @@ fn couleur_composantes(v: &[f64]) -> Option<Couleur> {
         [r, g, b] => Some(Couleur(o(r), o(g), o(b))),
         [c, m, y, k] => Some(Couleur(o((1.0 - c) * (1.0 - k)), o((1.0 - m) * (1.0 - k)), o((1.0 - y) * (1.0 - k)))),
         _ => None,
+    }
+}
+
+// --- Champs gardés modifiables ---------------------------------------------
+
+struct StyleChamp {
+    /// Corps du texte, 0 pour une taille ajustée par le lecteur PDF.
+    taille: f64,
+    couleur: Couleur,
+    /// Nombre de cases, une par caractère, ou 0.
+    cases: usize,
+}
+
+/// Formulaire du document produit, limité aux champs gardés.
+#[derive(Default)]
+struct Formulaire {
+    widgets: Vec<ObjectId>,
+    polices: Dictionary,
+    /// Nom de l'état coché, commun à toutes les cases d'un même champ.
+    etats: HashMap<ObjectId, Vec<u8>>,
+}
+
+/// Objet qui porte le nom et la valeur du champ : le widget ou son parent.
+fn porteur(doc: &Document, widget: ObjectId) -> ObjectId {
+    let mut id = widget;
+    for _ in 0..32 {
+        let Ok(d) = doc.get_dictionary(id) else { break };
+        match d.get(b"Parent").and_then(Object::as_reference) {
+            Ok(p) if !d.has(b"T") && doc.get_dictionary(p).is_ok() => id = p,
+            _ => break,
+        }
+    }
+    id
+}
+
+fn racine(doc: &Document, widget: ObjectId) -> ObjectId {
+    let mut id = widget;
+    for _ in 0..32 {
+        match doc.get_dictionary(id).and_then(|d| d.get(b"Parent")).and_then(Object::as_reference) {
+            Ok(p) if doc.get_dictionary(p).is_ok() => id = p,
+            _ => break,
+        }
+    }
+    id
+}
+
+impl Formulaire {
+    /// Prérempli un champ de texte ou une liste.
+    fn ecrire(&mut self, doc: &mut Document, id: ObjectId, t: &str, s: &StyleChamp, forme: ObjectId) -> Result<()> {
+        let da = self.apparence_par_defaut(doc, id, s);
+        let porteur = porteur(doc, id);
+        let ff = attribut(doc, id, b"Ff").and_then(|o| o.as_i64().ok()).unwrap_or(0);
+        let max = attribut(doc, id, b"MaxLen").and_then(|o| o.as_i64().ok()).filter(|m| *m > 0);
+        let longueur = t.chars().count() as i64;
+        let mut valeur = t.replace("\r\n", "\r").replace('\n', "\r");
+        // La valeur d'une liste est le code de l'option, pas son libellé.
+        if let Some(o) = attribut(doc, id, b"Opt").and_then(|o| o.as_array().ok()) {
+            let code = o.iter().find_map(|o| match resoudre(doc, o) {
+                Object::Array(p) if p.last().is_some_and(|l| pdf::texte_pdf(resoudre(doc, l)) == t) => p.first().map(|c| pdf::texte_pdf(resoudre(doc, c))),
+                _ => None,
+            });
+            valeur = code.unwrap_or(valeur);
+        }
+        let d = doc.get_dictionary_mut(porteur)?;
+        // Texte enrichi (`RV`), index de liste (`I`) et valeur d'origine (`DV`) ne correspondent plus.
+        for k in [b"RV".as_slice(), b"I", b"DV"] {
+            d.remove(k);
+        }
+        let mut ff = ff & !(1 << 25);
+        if s.cases > 1 {
+            ff |= 1 << 24;
+            d.set("MaxLen", s.cases as i64);
+            valeur = valeur.chars().take(s.cases).collect();
+        } else if let Some(m) = max {
+            d.set("MaxLen", m.max(longueur));
+        }
+        d.set("Ff", ff);
+        d.set("V", pdf::chaine(&valeur));
+        let d = self.garder(doc, id, porteur)?;
+        d.set("DA", Object::string_literal(da));
+        d.set("AP", dictionary! { "N" => forme });
+        Ok(())
+    }
+
+    fn cocher(&mut self, doc: &mut Document, id: ObjectId, nom: &[u8], coche: bool, on: ObjectId, off: ObjectId) -> Result<()> {
+        let porteur = porteur(doc, id);
+        let radio = attribut(doc, id, b"Ff").and_then(|o| o.as_i64().ok()).unwrap_or(0) & (1 << 15) != 0;
+        let nom = if radio { nom.to_vec() } else { self.etats.entry(porteur).or_insert_with(|| nom.to_vec()).clone() };
+        let premier = !self.widgets.iter().any(|w| self::porteur(doc, *w) == porteur);
+        let d = doc.get_dictionary_mut(porteur)?;
+        if coche {
+            d.set("V", Object::Name(nom.clone()));
+        } else if premier {
+            d.set("V", "Off");
+        }
+        let mut etats = dictionary! { "Off" => off };
+        etats.set(nom.clone(), on);
+        let d = self.garder(doc, id, porteur)?;
+        d.set("AS", Object::Name(if coche { nom } else { b"Off".to_vec() }));
+        d.set("AP", dictionary! { "N" => etats });
+        Ok(())
+    }
+
+    fn garder<'a>(&mut self, doc: &'a mut Document, id: ObjectId, porteur: ObjectId) -> Result<&'a mut Dictionary> {
+        self.widgets.push(id);
+        // La commande d'origine ne sert qu'au modèle.
+        doc.get_dictionary_mut(porteur)?.remove(b"REEMaker");
+        let d = doc.get_dictionary_mut(id)?;
+        if porteur != id {
+            d.remove(b"V");
+        }
+        Ok(d)
+    }
+
+    /// Chaîne `/DA` du champ. Sa police est renommée pour ne pas être confondue
+    /// avec celle d'un formulaire déjà présent dans la procédure.
+    fn apparence_par_defaut(&mut self, doc: &mut Document, id: ObjectId, s: &StyleChamp) -> String {
+        let form = doc.catalog().ok().and_then(|c| dict_de(doc, c, b"AcroForm"));
+        let da = attribut(doc, id, b"DA").or_else(|| form.and_then(|f| f.get(b"DA").ok())).map(pdf::texte_pdf).unwrap_or_default();
+        let res = da.split_whitespace().find_map(|t| t.strip_prefix('/')).unwrap_or("Helv").to_string();
+        let nom = crate::polices::nom_ressource(&format!("{}x", res.chars().filter(char::is_ascii_alphanumeric).collect::<String>()), 0);
+        if !self.polices.has(nom.as_bytes()) {
+            let police = form.and_then(|f| dict_de(doc, f, b"DR")).and_then(|r| dict_de(doc, r, b"Font")).and_then(|f| f.get(res.as_bytes()).ok()).filter(|o| resoudre(doc, o).as_dict().is_ok()).cloned();
+            let police = police.unwrap_or_else(|| dictionary! { "Type" => "Font", "Subtype" => "Type1", "BaseFont" => "Helvetica", "Encoding" => "WinAnsiEncoding" }.into());
+            let police = if police.as_reference().is_ok() { police } else { doc.add_object(police).into() };
+            self.polices.set(nom.clone(), police);
+        }
+        let Couleur(r, v, b) = s.couleur;
+        let [r, v, b] = [r, v, b].map(|c| nb(c as f64 / 255.0));
+        format!("/{nom} {} Tf {r} {v} {b} rg", nb(s.taille))
+    }
+
+    /// Remplace le formulaire du modèle par celui des seuls champs gardés.
+    fn terminer(self, doc: &mut Document) -> Result<()> {
+        let mut racines: Vec<ObjectId> = Vec::new();
+        let mut branches: Vec<ObjectId> = Vec::new();
+        for id in &self.widgets {
+            let d = doc.get_dictionary_mut(*id)?;
+            d.remove(b"StructParent");
+            // Un champ visible doit aussi s'imprimer.
+            let f = d.get(b"F").and_then(Object::as_i64).unwrap_or(0);
+            if f & 0b10_0010 == 0 {
+                d.set("F", f | 4);
+            }
+            let mut n = *id;
+            while let Ok(p) = doc.get_dictionary(n).and_then(|d| d.get(b"Parent")).and_then(Object::as_reference) {
+                if branches.contains(&p) || doc.get_dictionary(p).is_err() {
+                    break;
+                }
+                branches.push(p);
+                n = p;
+            }
+            let r = racine(doc, *id);
+            if !racines.contains(&r) {
+                racines.push(r);
+            }
+        }
+        // Les champs non repris sont détachés de l'arbre.
+        for b in &branches {
+            let fils = doc.get_dictionary(*b)?.get(b"Kids").ok().and_then(|o| resoudre(doc, o).as_array().ok()).cloned().unwrap_or_default();
+            let fils: Vec<Object> = fils.into_iter().filter(|o| o.as_reference().is_ok_and(|i| branches.contains(&i) || self.widgets.contains(&i))).collect();
+            doc.get_dictionary_mut(*b)?.set("Kids", fils);
+        }
+        for r in &racines {
+            let d = doc.get_dictionary_mut(*r)?;
+            if !d.has(b"T") {
+                d.set("T", Object::string_literal(format!("Champ {}", r.0)));
+            }
+        }
+        doc.catalog_mut()?.remove(b"AcroForm");
+        if racines.is_empty() {
+            return Ok(());
+        }
+        let mut polices = self.polices;
+        polices.set("Helv", dictionary! { "Type" => "Font", "Subtype" => "Type1", "BaseFont" => "Helvetica", "Encoding" => "WinAnsiEncoding" });
+        let form = doc.add_object(dictionary! {
+            "Fields" => racines.into_iter().map(Object::Reference).collect::<Vec<_>>(),
+            "DR" => dictionary! { "Font" => polices },
+            "DA" => Object::string_literal("/Helv 0 Tf 0 g"),
+        });
+        doc.catalog_mut()?.set("AcroForm", form);
+        Ok(())
     }
 }
 

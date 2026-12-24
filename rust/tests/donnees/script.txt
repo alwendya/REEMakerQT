@@ -1,0 +1,111 @@
+﻿:: Script d'essai : toutes les commandes, sans contenu particulier.
+DESSINERECTANGLEREMPLIS
+--debutx=40
+--debuty=40
+--largeur=515
+--hauteur=30
+--remplisrouge=-2
+--remplisvert=-2
+--remplisbleu=-2
+DESSINETEXTE
+--debutx=45
+--debuty=42
+--largeur=505
+--hauteur=26
+--texte="Dossier {ReferenceREE} indice {IndiceREE}"
+--gras
+--taillepolice=16
+--alignlargeur=1
+--rouge=-1
+--vert=-1
+--bleu=-1
+INSEREIMAGE
+--debutx=40
+--debuty=80
+--largeur=40
+--hauteur=54
+--chemin="logoedf.png"
+DESSINERECTANGLEVIDE
+--debutx=100
+--debuty=80
+--largeur=455
+--hauteur=54
+DESSINERECTANGLEGRILLE
+--debutx=40
+--debuty=150
+--largeur=515
+--hauteur=60
+--nombrecolonne=4
+--nombreligne=3
+DESSINELIGNE
+--debutx=40
+--debuty=220
+--finx=555
+--finy=220
+--epaisseur=2
+--rouge=-1
+DESSINETEXTEQUESTION
+--debutx=105
+--debuty=85
+--largeur=440
+--hauteur=20
+--question="Titre :"
+--aidequestion="Titre du dossier"
+--defautquestion="Essai de {Site}"
+--obligatoire
+--nomvariable="titre"
+--taillepolice=12
+DESSINETEXTEMULTILIGNEQUESTION
+--debutx=45
+--debuty=240
+--largeur=500
+--hauteur=80
+--question="Description"
+--defautquestion="Première ligne{RetourLigne}Seconde ligne"
+--alignhauteur=0
+DESSINETEXTEQUESTION
+--debutx=45
+--debuty=335
+--largeur=160
+--hauteur=20
+--question="Repère"
+--defautquestion="AB12"
+--split=8
+--max=8
+--majuscule
+--monospace
+DESSINECHECKBOXQUESTION
+--debutx=45
+--debuty=370
+--largeur=14
+--hauteur=14
+--question="Contrôle fait"
+--defautquestion="oui"
+DESSINEMULTICHECKBOXQUESTION
+--debutx1=120
+--debuty1=370
+--debutx2=160
+--debuty2=370
+--largeur=14
+--hauteur=14
+--question="Avis favorable"
+--defautquestion="non"
+DESSINECHECKBOX
+--debutx=200
+--debuty=370
+--largeur=14
+--hauteur=14
+DESSINETEXTEMULTILIGNE
+--debutx=45
+--debuty=400
+--largeur=500
+--hauteur=40
+--texte="Rappel : %%titre%%{RetourLigne}tranche {NumeroTranche}"
+--italic
+PAGESUIVANTE
+DESSINETEXTE
+--debutx=45
+--debuty=45
+--largeur=300
+--hauteur=20
+--texte="Seconde page, site {Site}"

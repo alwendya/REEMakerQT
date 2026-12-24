@@ -55,16 +55,16 @@ impl Contenu {
             Contenu::Script(s) => &s.avertissements,
         }
     }
-    fn dessiner(&self, doc: &mut Document, ctx: &Contexte, rep: &[String], images: &Images) -> Result<Vec<ObjectId>> {
+    fn dessiner(&self, doc: &mut Document, ctx: &Contexte, rep: &[String], images: &Images, garder: bool) -> Result<Vec<ObjectId>> {
         match self {
-            Contenu::Pdf(m) => m.remplir(doc, ctx, rep, images),
+            Contenu::Pdf(m) => m.remplir(doc, ctx, rep, images, garder),
             Contenu::Script(s) => s.dessiner(doc, ctx, rep, images, false),
         }
     }
     /// Document ne contenant que la page de garde.
-    fn seule(&self, ctx: &Contexte, rep: &[String], images: &Images) -> Result<Document> {
+    fn seule(&self, ctx: &Contexte, rep: &[String], images: &Images, garder: bool) -> Result<Document> {
         let mut d = pdf::vide();
-        let p = self.dessiner(&mut d, ctx, rep, images)?;
+        let p = self.dessiner(&mut d, ctx, rep, images, garder)?;
         pdf::accrocher_pages(&mut d, &p, false)?;
         Ok(d)
     }
@@ -647,11 +647,11 @@ impl App {
             });
             theme::carte(d, |ui| {
                 ui.set_min_size(ui.available_size());
-                let (c, images) = (self.contexte_garde(), self.images_modeles());
+                let (c, images, garder) = (self.contexte_garde(), self.images_modeles(), self.cfg.champs_modifiables);
                 let g = &mut self.foliotage.garde;
                 if let Some(contenu) = g.contenu.clone() {
                     let rep = g.reponses.clone();
-                    g.apercu.demander(ui.ctx(), format!("{}{rep:?}{c:?}", g.version), 100.0, 6, || Box::new(move || pdf::octets(&mut contenu.seule(&c, &rep, &images)?)));
+                    g.apercu.demander(ui.ctx(), format!("{}{rep:?}{c:?}{garder}", g.version), 100.0, 6, || Box::new(move || pdf::octets(&mut contenu.seule(&c, &rep, &images, garder)?)));
                     g.apercu.montrer(ui, Sense::hover());
                 }
             });
@@ -681,7 +681,7 @@ impl App {
                     groupe(ui, "", &g.pdfs);
                 } else {
                     groupe(ui, "Modèles personnels", &g.personnels);
-                    groupe(ui, "Modèles livrés", &g.integres);
+                    groupe(ui, "Dossier PDG_modele", &g.integres);
                 }
             });
         });
@@ -777,7 +777,12 @@ impl App {
             return;
         }
         let Some(c) = &g.contenu else {
-            theme::aide(ui, "Choisissez un modèle dans la liste.");
+            let vide = if g.source == Source::Pdf { g.pdfs.is_empty() } else { g.personnels.is_empty() && g.integres.is_empty() };
+            theme::aide(ui, match (vide, g.source) {
+                (false, _) => "Choisissez un modèle dans la liste.",
+                (true, Source::Pdf) => "Aucun modèle pour l'instant. Ajoutez un PDF avec le bouton ci-dessus.",
+                (true, _) => "Aucun script pour l'instant. Créez-en un dans l'éditeur, ou copiez vos fichiers .txt dans le dossier PDG_utilisateur puis cliquez sur Actualiser.",
+            });
             return;
         };
         for a in c.avertissements() {
@@ -787,6 +792,9 @@ impl App {
             if !m.automatiques.is_empty() {
                 let l: Vec<&str> = m.automatiques.iter().map(|i| crate::modele::BALISES[*i].1).collect();
                 theme::aide(ui, &format!("Rempli automatiquement : {}.", l.join(", ")));
+            }
+            if m.a_des_champs() {
+                ui.checkbox(&mut self.cfg.champs_modifiables, "Garder les champs modifiables").on_hover_text("Les champs du formulaire restent modifiables dans le document folioté. Sinon, leur contenu est figé.");
             }
         }
         if g.questions.is_empty() {
@@ -910,7 +918,7 @@ impl App {
         }
         let f = self.reglages_foliotage();
         let garde = if self.foliotage.garde.source == Source::Aucune { None } else { self.foliotage.garde.contenu.clone() };
-        let (rep, images) = (self.foliotage.garde.reponses.clone(), self.images_modeles());
+        let (rep, images, garder) = (self.foliotage.garde.reponses.clone(), self.images_modeles(), self.cfg.champs_modifiables);
         let par_tranche = if seule { 1 } else { f.etendue.map_or(nb, |(d, f)| f + 1 - d) + 1 };
         let debut = f.etendue.map_or(1, |e| e.0);
         let c2 = cibles.clone();
@@ -921,9 +929,9 @@ impl App {
                 par_tranche * tranches.len(),
                 move |suivi| {
                     for (i, (t, cible)) in tranches.iter().zip(&c2).enumerate() {
-                        let g = garde.as_ref().map(|g| |d: &mut Document, c: &Contexte| g.dessiner(d, c, &rep, &images));
+                        let g = garde.as_ref().map(|g| |d: &mut Document, c: &Contexte| g.dessiner(d, c, &rep, &images, garder));
                         let mut d = match (&garde, seule) {
-                            (Some(g), true) => g.seule(&f.contexte(t, nb), &rep, &images)?,
+                            (Some(g), true) => g.seule(&f.contexte(t, nb), &rep, &images, garder)?,
                             _ => f.appliquer(&doc, t, g.as_ref().map(|g| g as &crate::tampon::PageDeGarde), &|p| suivi.avancer(i * par_tranche + p - debut))?,
                         };
                         pdf::enregistrer(&mut d, cible)?;

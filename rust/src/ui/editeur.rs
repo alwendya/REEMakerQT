@@ -143,10 +143,10 @@ impl App {
     }
 
     fn enregistrer_script(&mut self, sous: bool) {
-        let livre = self.editeur.chemin.as_ref().is_some_and(|c| c.starts_with(self.dossiers.scripts()));
+        let commun = self.editeur.chemin.as_ref().is_some_and(|c| c.starts_with(self.dossiers.scripts()));
         let p = match &self.editeur.chemin {
-            // Un modèle livré s'enregistre dans les modèles personnels.
-            Some(p) if !sous && !livre => p.clone(),
+            // Un modèle de PDG_modele s'enregistre dans les modèles personnels.
+            Some(p) if !sous && !commun => p.clone(),
             c => {
                 let n = c.as_ref().map_or("Ma page de garde.txt".into(), |c| nom(c));
                 let Some(p) = rfd::FileDialog::new().set_title("Enregistrer le script").set_directory(self.dossiers.scripts_utilisateur()).set_file_name(n).add_filter("Script de page de garde", &["txt"]).save_file() else { return };
@@ -201,7 +201,7 @@ impl App {
             ui.menu_button("Ouvrir", |ui| {
                 ui.set_min_width(260.0);
                 let mut choisi = None;
-                for (t, d) in [("Modèles personnels", self.dossiers.scripts_utilisateur()), ("Modèles livrés", self.dossiers.scripts())] {
+                for (t, d) in [("Modèles personnels", self.dossiers.scripts_utilisateur()), ("Dossier PDG_modele", self.dossiers.scripts())] {
                     let l = crate::config::lister(&d, "txt");
                     if !l.is_empty() {
                         ui.label(RichText::new(t).small().color(theme::GRIS));

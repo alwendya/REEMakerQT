@@ -19,7 +19,7 @@ copie de l'ancien dossier le temps de vos essais.
 | --- | --- |
 | `REEMAKER.ini` | réglages |
 | `PDG_pdf` | PDF modèles de page de garde |
-| `PDG_modele` | scripts de page de garde livrés |
+| `PDG_modele` | scripts repris d'une ancienne version, vide au départ |
 | `PDG_utilisateur` | vos scripts |
 | `Img_resource` | images utilisées par les scripts |
 
@@ -106,8 +106,20 @@ exporté depuis un script garde l'ordre du script.
 
 Les formulaires PDF conviennent aussi : les champs qui portent le nom d'une balise sont remplis,
 les autres deviennent des questions. Un champ peut aussi contenir des balises avec leurs options,
-dans sa valeur par défaut. Un script peut enfin être exporté en PDF modèle depuis
-l'éditeur ; les quatre scripts d'origine sont livrés sous les deux formes.
+dans sa valeur par défaut. Un script peut enfin être exporté en PDF modèle depuis l'éditeur.
+
+### Champs modifiables dans le document folioté
+
+Les champs du formulaire sont préremplis et restent modifiables dans le document produit, même ceux
+laissés vides : textes, listes, cases, boutons radio et emplacements de signature. Pour figer leur
+contenu, décochez « Garder les champs modifiables » à l'étape « Page de garde ».
+
+- Seuls les vrais champs de formulaire restent modifiables. Une balise écrite dans le texte de la
+  page, comme dans « Page de garde simple », devient du texte ordinaire.
+- Un champ en lecture seule dans le modèle le reste.
+- Un texte retouché dans le lecteur PDF prend la police du champ, et non plus Roboto.
+- Si la procédure a déjà un champ du même nom, celui de la page de garde est renommé.
+- Les boutons d'action du modèle ne sont pas repris.
 
 ## Différences avec la version Qt
 

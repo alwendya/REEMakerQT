@@ -3,6 +3,7 @@
 use crate::canvas::Rect;
 use anyhow::{anyhow, bail, Context, Result};
 use lopdf::{dictionary, Dictionary, Document, LoadOptions, Object, ObjectId};
+use std::collections::HashSet;
 use std::path::Path;
 
 /// Le document ne s'ouvre qu'avec un mot de passe.
@@ -228,22 +229,53 @@ pub fn importer_pages(dest: &mut Document, mut src: Document) -> Result<Vec<Obje
     Ok(pages)
 }
 
+/// Ajoute les champs de `f`, dont les objets sont déjà dans `dest`, au formulaire de `dest`.
 fn fusionner_formulaire(dest: &mut Document, f: Dictionary) {
     let mut actuel = dest.catalog().ok().and_then(|c| dict_de(dest, c, b"AcroForm")).cloned().unwrap_or_default();
     let champs = |d: &Dictionary| {
         d.get(b"Fields").ok().and_then(|o| resoudre(dest, o).as_array().ok()).cloned().unwrap_or_default()
     };
+    let nom = |o: &Object| resoudre(dest, o).as_dict().ok().and_then(|d| d.get(b"T").ok()).map(|t| texte_pdf(resoudre(dest, t)));
     let mut liste = champs(&actuel);
-    liste.extend(champs(&f));
-    if liste.is_empty() {
+    let nouveaux = champs(&f);
+    if nouveaux.is_empty() {
         return;
     }
-    for (k, v) in f.iter() {
-        if !actuel.has(k) {
-            actuel.set(k.clone(), v.clone());
+    // Deux champs de même nom partageraient leur valeur : les nouveaux sont renommés.
+    let mut pris: HashSet<String> = liste.iter().filter_map(nom).collect();
+    let anciens = pris.clone();
+    pris.extend(nouveaux.iter().filter_map(nom));
+    let mut renommes = Vec::new();
+    for o in &nouveaux {
+        let (Ok(id), Some(n)) = (o.as_reference(), nom(o)) else { continue };
+        if anciens.contains(&n) {
+            let libre = (1..).map(|i| if i == 1 { format!("{n} (page de garde)") } else { format!("{n} (page de garde {i})") }).find(|n| !pris.contains(n)).unwrap_or_default();
+            pris.insert(libre.clone());
+            renommes.push((id, libre));
         }
     }
+    let sous = |d: &Dictionary, k: &[u8]| dict_de(dest, d, k).cloned().unwrap_or_default();
+    let mut dr = sous(&actuel, b"DR");
+    let mut polices = sous(&dr, b"Font");
+    for (k, v) in sous(&sous(&f, b"DR"), b"Font").iter() {
+        if !polices.has(k) {
+            polices.set(k.clone(), v.clone());
+        }
+    }
+    dr.set("Font", polices);
+    actuel.set("DR", dr);
+    if let (false, Ok(da)) = (actuel.has(b"DA"), f.get(b"DA")) {
+        actuel.set("DA", da.clone());
+    }
+    // Un formulaire XFA masquerait les champs ajoutés.
+    actuel.remove(b"XFA");
+    liste.extend(nouveaux);
     actuel.set("Fields", liste);
+    for (id, n) in renommes {
+        if let Ok(d) = dest.get_dictionary_mut(id) {
+            d.set("T", chaine(&n));
+        }
+    }
     if let Ok(c) = dest.catalog_mut() {
         c.set("AcroForm", actuel);
     }

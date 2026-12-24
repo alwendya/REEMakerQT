@@ -188,14 +188,26 @@ impl Canvas {
         d
     }
 
+    /// Ajoute un autre dessin à la suite.
+    pub fn ajouter(&mut self, autre: Canvas) {
+        self.contenu.push_str(&autre.contenu);
+        self.polices.extend(autre.polices);
+        self.images.extend(autre.images);
+    }
+
     /// Transforme le dessin en XObject de formulaire.
     pub fn en_formulaire(self, doc: &mut Document, jeu: &JeuPolices, l: f64, h: f64, matrice: [f64; 6]) -> ObjectId {
+        self.en_apparence(doc, jeu, Rect::new(0.0, 0.0, l, h), matrice)
+    }
+
+    /// Comme [`Self::en_formulaire`], avec un cadre quelconque.
+    pub fn en_apparence(self, doc: &mut Document, jeu: &JeuPolices, cadre: Rect, matrice: [f64; 6]) -> ObjectId {
         let res = self.ressources(jeu);
         let mut flux = Stream::new(
             dictionary! {
                 "Type" => "XObject",
                 "Subtype" => "Form",
-                "BBox" => vec![0.into(), 0.into(), Object::Real(l), Object::Real(h)],
+                "BBox" => crate::pdf::objet_rect(cadre),
                 "Matrix" => matrice.iter().map(|v| Object::Real(*v)).collect::<Vec<_>>(),
                 "Resources" => res,
             },
