@@ -2,7 +2,7 @@
 
 use super::{ouvrir, theme, App, Message};
 use crate::maj::{self, MiseAJour};
-use anyhow::Result;
+use anyhow::{anyhow, Result};
 use eframe::egui::{Context, Ui, ViewportCommand};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{channel, Receiver};
@@ -14,9 +14,13 @@ pub struct Etat {
     recherche: Option<Receiver<Result<Option<MiseAJour>>>>,
     disponible: Option<MiseAJour>,
     installee: bool,
+    /// Ancienne version mise de côté, à remettre si la nouvelle ne démarre pas.
+    ancien: Option<PathBuf>,
     /// Exe à lancer une fois la fenêtre fermée.
     pub relancer: Option<PathBuf>,
 }
+
+const BLOCAGE: &str = "Si un logiciel de sécurité ou le réseau de l'entreprise bloque ce fichier, REEMaker ne peut pas passer outre : demandez au service informatique d'autoriser REEMaker.";
 
 /// Notes de version sans les marques Markdown les plus courantes.
 fn notes(t: &str) -> String {
@@ -90,7 +94,7 @@ impl App {
         let exe = self.maj.exe.clone().filter(|e| maj::remplacable(e));
         let mut texte = format!("La version {}{} est disponible. Vous utilisez la version {}.", m.version, if m.preversion { " (préversion)" } else { "" }, crate::VERSION);
         if exe.is_none() {
-            texte += "\n\nREEMaker n'a pas le droit d'écrire dans son dossier : téléchargez le nouvel exe depuis la page de la version, puis remplacez l'ancien.";
+            texte += "\n\nREEMaker n'a pas le droit d'écrire dans son dossier : téléchargez la nouvelle version depuis la page de la version, puis remplacez l'exe.";
         }
         if !m.notes.is_empty() {
             texte += &format!("\n\n{}", notes(&m.notes));
@@ -107,7 +111,11 @@ impl App {
 
     fn installer_maj(&mut self, ctx: &Context, m: MiseAJour, exe: PathBuf) {
         let titre = format!("Téléchargement de la version {} (Mo)", m.version);
-        self.lancer(ctx, &titre, m.mo(), move |s| maj::installer(&m, &exe, &mut |n| s.avancer(n >> 20)), |app, _, ()| {
+        self.lancer(ctx, &titre, m.mo(), move |s| {
+            // Si l'ancienne version n'a pas pu être remise, l'erreur dit où la trouver.
+            maj::installer(&m, &exe, &mut |n| s.avancer(n >> 20)).map_err(|e| if exe.exists() { anyhow!("{e:#}.\n\nLa version actuelle reste en place. {BLOCAGE}") } else { anyhow!("{e:#}.\n\n{BLOCAGE}") })
+        }, |app, _, ancien| {
+            app.maj.ancien = Some(ancien);
             app.maj.disponible = None;
             app.maj.installee = true;
             app.proposer_redemarrage();
@@ -145,11 +153,15 @@ impl App {
         }
     }
 
+    /// Si Windows refuse de lancer la nouvelle version, l'ancienne est remise.
     pub fn relancer_apres_maj(&mut self) {
-        if let Some(e) = self.maj.relancer.take() {
-            if let Err(e) = std::process::Command::new(e).spawn() {
-                rfd::MessageDialog::new().set_title("REEMaker").set_description(format!("REEMaker est à jour mais n'a pas pu redémarrer : {e}. Relancez-le.")).show();
-            }
-        }
+        let Some(exe) = self.maj.relancer.take() else { return };
+        let Err(e) = std::process::Command::new(&exe).spawn() else { return };
+        let suite = match self.maj.ancien.as_ref().map(|a| maj::retablir(&exe, a)) {
+            Some(Ok(())) => "L'ancienne version a été remise : relancez REEMaker.".into(),
+            Some(Err(e)) => format!("{e:#}."),
+            None => "Relancez REEMaker.".into(),
+        };
+        rfd::MessageDialog::new().set_title("REEMaker").set_description(format!("La nouvelle version n'a pas pu démarrer : {e}.\n\n{suite}\n\n{BLOCAGE}")).show();
     }
 }

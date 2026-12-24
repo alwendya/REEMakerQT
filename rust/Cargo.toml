@@ -1,6 +1,6 @@
 [package]
 name = "reemaker"
-version = "7.4.0"
+version = "7.4.1"
 edition = "2021"
 license = "GPL-3.0-only"
 description = "Assistant de foliotage de procédure d'essai"

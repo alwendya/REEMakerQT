@@ -17,5 +17,6 @@ pub mod script;
 pub mod tampon;
 pub mod texte;
 pub mod ui;
+mod zip;
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
