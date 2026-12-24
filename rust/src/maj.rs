@@ -4,6 +4,7 @@
 //! par `0-rust-` sont regardées. Ce préfixe les classe après les tags Qt, dont la
 //! version Qt lit le premier pour ses propres mises à jour.
 
+use crate::zip;
 use anyhow::{anyhow, bail, ensure, Context, Result};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -11,6 +12,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 const PREFIXE: &str = "0-rust-";
+const ZIP: &str = "REEMaker.zip";
 const EXE: &str = "REEMaker.exe";
 const LICENCES: &str = "LICENCES-TIERS.txt";
 const TAILLE_MAX: usize = 300 << 20;
@@ -43,14 +45,16 @@ pub struct MiseAJour {
     pub preversion: bool,
     pub notes: String,
     pub page: String,
-    exe: Fichier,
+    /// `REEMaker.zip`, ou `REEMaker.exe` seul.
+    programme: Fichier,
+    zip: bool,
     licences: Option<Fichier>,
 }
 
 impl MiseAJour {
     /// Taille du téléchargement en Mo, au moins 1.
     pub fn mo(&self) -> usize {
-        self.exe.taille.div_ceil(1 << 20).max(1)
+        self.programme.taille.div_ceil(1 << 20).max(1)
     }
 }
 
@@ -74,12 +78,17 @@ fn choisir(json: &[u8], actuelle: &str, preversions: bool) -> Result<Option<Mise
         .filter_map(|r| {
             let nom = r["tag_name"].as_str()?.strip_prefix(PREFIXE)?;
             let n = version(nom).filter(|n| *n > actuelle)?;
+            let (zip, programme) = match fichier(r, ZIP) {
+                Some(f) => (true, f),
+                None => (false, fichier(r, EXE)?),
+            };
             let m = MiseAJour {
                 version: nom.into(),
                 preversion: vrai(r, "prerelease"),
                 notes: r["body"].as_str().unwrap_or("").trim().into(),
                 page: r["html_url"].as_str()?.into(),
-                exe: fichier(r, EXE)?,
+                programme,
+                zip,
                 licences: fichier(r, LICENCES),
             };
             Some((n, m))
@@ -104,28 +113,41 @@ fn telecharger(f: &Fichier, suivi: &mut dyn FnMut(usize) -> bool) -> Result<Vec<
     Ok(o)
 }
 
-/// Télécharge, contrôle et met en place la nouvelle version. L'ancienne continue
-/// de tourner jusqu'au redémarrage. `suivi` reçoit les octets lus et rend `false`
-/// pour abandonner.
-pub fn installer(m: &MiseAJour, exe: &Path, suivi: &mut dyn FnMut(usize) -> bool) -> Result<()> {
-    let o = telecharger(&m.exe, suivi)?;
-    ensure!(o.starts_with(b"MZ"), "le fichier publié n'est pas un programme Windows");
-    remplacer(exe, &o)?;
-    // Le texte des licences accompagne l'exe, mais son absence ne gêne pas la mise à jour.
-    if let Some(l) = &m.licences {
-        if let Ok(o) = telecharger(l, &mut |_| true) {
-            let _ = std::fs::write(exe.with_file_name(LICENCES), o);
-        }
+/// Sort un fichier du zip, à la racine ou dans un dossier. Les fichiers annexes
+/// que macOS ajoute dans `__MACOSX` ne comptent pas.
+fn extraire(archive: &[u8], nom: &str) -> Result<Vec<u8>> {
+    let l = zip::lister(archive)?;
+    let mut l = l.iter().filter(|e| !e.nom.starts_with("__MACOSX/") && e.nom.rsplit('/').next().is_some_and(|n| n.eq_ignore_ascii_case(nom)));
+    match (l.next(), l.next()) {
+        (Some(e), None) => e.lire(TAILLE_MAX),
+        (None, _) => bail!("{nom} manque dans le zip publié"),
+        _ => bail!("le zip publié contient plusieurs {nom}"),
     }
-    Ok(())
 }
 
-/// `REEMaker.exe` et `suffixe` donnent `REEMaker.exe.suffixe`.
+/// Télécharge, contrôle et met en place la nouvelle version. Rend l'emplacement de
+/// l'ancienne, qui continue de tourner jusqu'au redémarrage. `suivi` reçoit les octets lus et rend `false`
+/// pour abandonner.
+pub fn installer(m: &MiseAJour, exe: &Path, suivi: &mut dyn FnMut(usize) -> bool) -> Result<PathBuf> {
+    let recu = telecharger(&m.programme, suivi)?;
+    let sorti = if m.zip { Some(extraire(&recu, EXE)?) } else { None };
+    let o = sorti.as_ref().unwrap_or(&recu);
+    ensure!(o.starts_with(b"MZ"), "le fichier publié n'est pas un programme Windows");
+    let ancien = remplacer(exe, o)?;
+    // Le texte des licences accompagne l'exe, mais son absence ne gêne pas la mise à jour.
+    let licences = if m.zip { extraire(&recu, LICENCES).ok() } else { None };
+    if let Some(o) = licences.or_else(|| telecharger(m.licences.as_ref()?, &mut |_| true).ok()) {
+        let _ = std::fs::write(exe.with_file_name(LICENCES), o);
+    }
+    Ok(ancien)
+}
+
+/// `REEMaker.exe` et `suffixe` donnent `REEMaker.suffixe.exe` : le fichier reste
+/// reconnaissable comme programme, par l'utilisateur comme par un antivirus.
 fn voisin(exe: &Path, suffixe: &str) -> PathBuf {
-    let mut n = exe.as_os_str().to_owned();
-    n.push(".");
-    n.push(suffixe);
-    n.into()
+    let mut n = exe.file_stem().unwrap_or_default().to_owned();
+    n.push(format!(".{suffixe}.exe"));
+    exe.with_file_name(n)
 }
 
 const NOUVEAU: &str = "maj-nouveau";
@@ -145,23 +167,32 @@ fn renommer(de: &Path, vers: &Path) -> std::io::Result<()> {
 }
 
 /// Windows interdit d'écraser un exe ouvert, mais permet de le renommer.
-fn remplacer(exe: &Path, octets: &[u8]) -> Result<()> {
+fn remplacer(exe: &Path, octets: &[u8]) -> Result<PathBuf> {
     let nouveau = voisin(exe, NOUVEAU);
     let ecrit = std::fs::File::create(&nouveau).and_then(|mut f| {
         std::io::Write::write_all(&mut f, octets)?;
         f.sync_all()
     });
     let r = ecrit.with_context(|| format!("écriture de {}", nouveau.display())).and_then(|()| {
+        // Un antivirus peut retirer ou vider le fichier sans que l'écriture échoue.
+        // Mieux vaut le voir avant de toucher à l'exe en place.
+        std::thread::sleep(PAUSE);
+        ensure!(intact(&nouveau, octets), "le nouvel exe a été bloqué ou retiré juste après son écriture");
         // Un ancien exe encore ouvert ailleurs ne s'efface pas : on prend un autre nom.
         let ancien = (0..20)
             .map(|i| voisin(exe, &format!("{ANCIEN}{i}")))
             .find(|a| !a.exists() || std::fs::remove_file(a).is_ok())
             .context("trop d'anciennes versions encore ouvertes")?;
         renommer(exe, &ancien).with_context(|| format!("mise de côté de {}", exe.display()))?;
-        renommer(&nouveau, exe).map_err(|e| match renommer(&ancien, exe) {
-            Ok(()) => anyhow!("mise en place de la nouvelle version : {e}. L'ancienne version a été remise."),
-            Err(_) => anyhow!("mise en place de la nouvelle version : {e}. L'ancienne version se trouve dans {} : renommez ce fichier en {}.", ancien.display(), exe.display()),
-        })
+        let pose = renommer(&nouveau, exe).map_err(|e| e.to_string()).and_then(|()| {
+            std::thread::sleep(PAUSE);
+            if intact(exe, octets) { Ok(()) } else { Err("le nouvel exe a été bloqué ou retiré".into()) }
+        });
+        if let Err(e) = pose {
+            retablir(exe, &ancien)?;
+            bail!("mise en place de la nouvelle version : {e}");
+        }
+        Ok(ancien)
     });
     if r.is_err() {
         let _ = std::fs::remove_file(&nouveau);
@@ -169,9 +200,26 @@ fn remplacer(exe: &Path, octets: &[u8]) -> Result<()> {
     r
 }
 
+/// Laisse à un antivirus le temps de réagir à un nouveau fichier.
+const PAUSE: Duration = Duration::from_millis(1000);
+
+fn intact(p: &Path, octets: &[u8]) -> bool {
+    std::fs::read(p).is_ok_and(|o| o == octets)
+}
+
+/// Remet l'ancienne version à sa place.
+pub fn retablir(exe: &Path, ancien: &Path) -> Result<()> {
+    let _ = std::fs::remove_file(exe);
+    renommer(ancien, exe).map_err(|e| anyhow!("l'ancienne version n'a pas pu être remise ({e}). Elle se trouve dans {} : renommez ce fichier en {}", ancien.display(), nom(exe)))
+}
+
+fn nom(p: &Path) -> String {
+    p.file_name().unwrap_or_default().to_string_lossy().into_owned()
+}
+
 /// Dit si l'exe peut être remplacé, sans toucher à rien d'autre.
 pub fn remplacable(exe: &Path) -> bool {
-    let t = voisin(exe, "maj-essai");
+    let t = exe.with_file_name(".reemaker_maj");
     let ok = std::fs::write(&t, b"").is_ok();
     let _ = std::fs::remove_file(&t);
     ok
@@ -397,12 +445,50 @@ mod tests {
         .unwrap();
         assert_eq!(lu, neuf.len());
         assert_eq!(std::fs::read(&exe).unwrap(), neuf);
-        assert_eq!(noms(), ["Mon REEMaker.exe", "Mon REEMaker.exe.maj-ancien0"]);
+        assert_eq!(noms(), ["Mon REEMaker.exe", "Mon REEMaker.maj-ancien0.exe"]);
         nettoyer(&exe);
         assert_eq!(noms(), ["Mon REEMaker.exe"]);
         assert!(remplacable(&exe) && !remplacable(&d.join("absent").join("a.exe")));
         assert_eq!(noms(), ["Mon REEMaker.exe"]);
         std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn mise_a_jour_par_zip() {
+        use crate::zip::tests::archive;
+        let essai = |cas: &str, z: Vec<u8>| {
+            let d = std::env::temp_dir().join(format!("reemaker_zip_{}_{cas}", std::process::id()));
+            std::fs::create_dir_all(&d).unwrap();
+            let exe = d.join("REEMaker.exe");
+            std::fs::write(&exe, b"ancien").unwrap();
+            let mut r = release("0-rust-7.5.0", false, ZIP, &format!("{}/exe", serveur(z.clone())), &z);
+            // Le zip passe avant un exe seul.
+            r["assets"].as_array_mut().unwrap().insert(0, release("x", false, EXE, "http://127.0.0.1:1/", b"MZ")["assets"][0].clone());
+            let m = choisir(&serde_json::to_vec(&[r]).unwrap(), "7.4.1", false).unwrap().unwrap();
+            let fait = installer(&m, &exe, &mut |_| true).map_err(|e| format!("{e:#}"));
+            let licences = std::fs::read(d.join(LICENCES)).ok();
+            let retour = fait.map(|ancien| {
+                let neuf = std::fs::read(&exe).unwrap();
+                retablir(&exe, &ancien).unwrap();
+                neuf
+            });
+            assert_eq!(std::fs::read(&exe).unwrap(), b"ancien");
+            assert_eq!(std::fs::read_dir(&d).unwrap().count(), 1 + licences.is_some() as usize);
+            std::fs::remove_dir_all(&d).unwrap();
+            retour.map(|n| (n, licences))
+        };
+        // Zip fait par macOS, puis zip d'un dossier avec les licences.
+        assert_eq!(essai("mac", archive(&[("REEMaker.exe", b"MZ neuf"), ("__MACOSX/._REEMaker.exe", b"x"), ("__MACOSX/REEMaker.exe", b"x")])).unwrap(), (b"MZ neuf".to_vec(), None));
+        assert_eq!(essai("dossier", archive(&[("R/REEMaker.exe!", b"MZ"), ("R/LICENCES-TIERS.txt", b"L")])).unwrap(), (b"MZ".to_vec(), Some(b"L".to_vec())));
+        for (cas, z, attendu) in [
+            ("vide", archive(&[("autre.exe", b"MZ")]), "manque"),
+            ("double", archive(&[("a/REEMaker.exe", b"MZ"), ("b/REEMaker.exe", b"MZ")]), "plusieurs"),
+            ("faux", archive(&[("REEMaker.exe", b"<html>")]), "programme Windows"),
+            ("html", b"<html>acces refuse</html>".to_vec(), "archive zip"),
+        ] {
+            let e = essai(cas, z).unwrap_err();
+            assert!(e.contains(attendu), "{e}");
+        }
     }
 
     /// Interroge le vrai dépôt : `cargo test depot_reel -- --ignored`.
@@ -411,7 +497,9 @@ mod tests {
     fn depot_reel() {
         let o = reseau::lire(RELEASES, 8 << 20, &mut |_| true).unwrap();
         let m = choisir(&o, "7.0.0", true).unwrap().unwrap();
-        println!("{} {}", m.version, m.exe.url);
-        assert!(telecharger(&m.exe, &mut |_| true).unwrap().starts_with(b"MZ"));
+        println!("{} {}", m.version, m.programme.url);
+        let o = telecharger(&m.programme, &mut |_| true).unwrap();
+        let exe = if m.zip { extraire(&o, EXE).unwrap() } else { o };
+        assert!(exe.starts_with(b"MZ"));
     }
 }

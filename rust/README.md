@@ -8,7 +8,7 @@ pdftk et 7-Zip ne sont plus nécessaires.
 
 ## Démarrer
 
-Copiez `REEMaker.exe` dans un dossier et lancez-le. S'il peut écrire dans ce dossier, il y crée
+Sortez `REEMaker.exe` du zip, placez-le dans un dossier et lancez-le. S'il peut écrire dans ce dossier, il y crée
 ses réglages et ses modèles, comme la version Qt ; sinon il utilise `%APPDATA%\REEMaker`.
 
 Pour reprendre votre configuration, placez l'exe à côté de votre ancien `REEMAKER.ini` et de vos
@@ -60,9 +60,13 @@ pas pris en charge.
 ## Mises à jour
 
 Au premier démarrage de la journée, REEMaker cherche sur GitHub une version Rust plus récente. Sans réseau, il continue
-sans rien dire. Si vous acceptez la mise à jour, il télécharge le nouvel exe, contrôle son empreinte
-SHA-256, le met à la place de l'ancien et propose de redémarrer. Les réglages et les modèles ne
-bougent pas. Tout échec laisse l'exe en place.
+sans rien dire. Si vous acceptez la mise à jour, il télécharge `REEMaker.zip`, contrôle son empreinte
+SHA-256, en sort l'exe, le met à la place de l'ancien et propose de redémarrer. Les réglages et les modèles ne
+bougent pas. En cas d'échec, l'ancienne version reste en place ou y est remise.
+
+Si un logiciel de sécurité ou le réseau bloque le téléchargement ou le nouvel exe, REEMaker le dit et
+ne cherche pas à passer outre : c'est au service informatique d'autoriser le programme.
+Les versions 7.2.0 à 7.4.0 ne lisent pas les zip : remplacez leur exe à la main une fois.
 
 Dans les options, vous pouvez couper cette recherche, la lancer à la main ou accepter aussi les
 préversions. Si REEMaker n'a pas le droit d'écrire dans son dossier, il renvoie vers la page de la
@@ -155,9 +159,12 @@ Les tests des modules se lancent avec `cargo test --workspace`. Depuis Linux, av
 ### Publier une version
 
 1. Changer `version` dans `Cargo.toml`, compiler, puis créer une release GitHub.
-2. Tag : `0-rust-` suivi de la version, par exemple `0-rust-7.4.0`. Ce préfixe est obligatoire :
+2. Tag : `0-rust-` suivi de la version, par exemple `0-rust-7.4.1`. Ce préfixe est obligatoire :
    REEMaker Rust ne lit que ces tags, et la version Qt, qui lit le premier tag du dépôt, ne les voit pas.
-3. Joindre `REEMaker.exe` et `LICENCES-TIERS.txt`, sous ces noms exacts.
+3. Joindre `REEMaker.zip`, sous ce nom exact : un zip ordinaire, sans mot de passe, qui contient
+   `REEMaker.exe` et `LICENCES-TIERS.txt`. Le dossier `__MACOSX` qu'ajoute un Mac est ignoré.
+
+Un `REEMaker.exe` joint seul est accepté aussi, mais le zip passe avant.
 
 Une release cochée « pre-release » n'est proposée qu'à ceux qui ont accepté les préversions.
 Décocher la case la propose à tous.
