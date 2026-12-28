@@ -30,6 +30,7 @@ Le bouton en haut à droite passe d'un mode à l'autre sans perdre la saisie.
 
 **Simplifié** : choisir la procédure, renseigner le tampon et les tranches, annuler des folios,
 choisir une page de garde en PDF, générer un document par tranche (`REE_réf[indice]_TRn.pdf`).
+Une tranche cochée sans cycle est signalée en rouge et empêche de passer à l'étape suivante.
 
 **Avancé** : le même assistant, plus
 

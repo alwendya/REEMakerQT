@@ -103,6 +103,8 @@ pub struct Etat {
     saisie_annulees: String,
     page_vue: Option<usize>,
     tranches: [bool; 10],
+    /// Place le curseur dans le premier cycle manquant à la prochaine image.
+    viser_cycle: bool,
     pub(super) garde: Garde,
     tampon: Apercu,
     dossier: Option<PathBuf>,
@@ -124,6 +126,7 @@ impl Etat {
             saisie_annulees: String::new(),
             page_vue: None,
             tranches: [false; 10],
+            viser_cycle: false,
             garde: Garde {
                 source: if cfg.avance && !cfg.garde_script.is_empty() { Source::Script } else if cfg.garde_pdf.is_empty() { Source::Aucune } else { Source::Pdf },
                 pdfs: Vec::new(),
@@ -219,6 +222,20 @@ impl App {
         (0..10).filter(|i| self.foliotage.tranches[*i]).map(|i| self.tranche(i)).collect()
     }
 
+    /// Tranches cochées dont le cycle est vide.
+    fn cycles_manquants(&self) -> Vec<usize> {
+        (0..10).filter(|i| self.foliotage.tranches[*i] && self.cfg.cycles[*i].trim().is_empty()).collect()
+    }
+
+    /// Change d'étape, sauf pour avancer au-delà des tranches tant qu'un cycle manque.
+    fn aller_etape(&mut self, i: usize) {
+        if self.foliotage.etape == 1 && i > 1 && !self.cycles_manquants().is_empty() {
+            self.foliotage.viser_cycle = true;
+        } else {
+            self.foliotage.etape = i;
+        }
+    }
+
     /// Ce qui empêche encore de générer, avec l'étape concernée.
     fn manques(&self) -> Vec<(usize, String)> {
         let (c, e) = (&self.cfg, &self.foliotage);
@@ -235,12 +252,11 @@ impl App {
         if demande && c.bigramme.trim().is_empty() {
             v.push((1, "Renseignez le bigramme du site : la page de garde l'utilise.".into()));
         }
-        let t = self.tranches_choisies();
-        if t.is_empty() {
+        if !e.tranches.contains(&true) {
             v.push((1, "Cochez au moins une tranche.".into()));
         }
-        for t in t.iter().filter(|t| t.cycle.trim().is_empty()) {
-            v.push((1, format!("Renseignez le cycle de la tranche {}.", t.numero)));
+        for i in self.cycles_manquants() {
+            v.push((1, format!("Renseignez le cycle de la tranche {i}.")));
         }
         if e.garde.source != Source::Aucune {
             if e.garde.contenu.is_none() {
@@ -265,7 +281,7 @@ impl App {
                 let texte = RichText::new(format!("{}  {t}", i + 1)).size(15.0).color(if actif { Color32::WHITE } else if fait { theme::VERT } else { theme::GRIS });
                 let b = egui::Button::new(if actif { texte.strong() } else { texte }).fill(if actif { theme::BLEU } else { Color32::WHITE }).min_size(egui::vec2(0.0, 32.0));
                 if ui.add_enabled(libre, b).clicked() {
-                    self.foliotage.etape = i;
+                    self.aller_etape(i);
                 }
             }
         });
@@ -277,18 +293,22 @@ impl App {
         bas.min.y += 10.0;
         ui.scope_builder(egui::UiBuilder::new().max_rect(bas), |ui| {
             ui.horizontal(|ui| {
-                let e = &mut self.foliotage;
+                let e = &self.foliotage;
+                let mut aller = None;
                 if ui.add_enabled(e.etape > 0, egui::Button::new("Précédent")).clicked() {
-                    e.etape -= 1;
+                    aller = Some(e.etape - 1);
                 }
                 if let Some(o) = &e.ouvert {
                     ui.label(RichText::new(format!("{}, {} page(s)", nom(&o.chemin), o.nb)).color(theme::GRIS));
                 }
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     if e.etape < 4 && theme::principal(ui, "Suivant", e.ouvert.is_some()).clicked() {
-                        e.etape += 1;
+                        aller = Some(e.etape + 1);
                     }
                 });
+                if let Some(i) = aller {
+                    self.aller_etape(i);
+                }
             });
         });
         ui.scope_builder(egui::UiBuilder::new().max_rect(haut), |ui| match self.foliotage.etape {
@@ -365,6 +385,7 @@ impl App {
     }
 
     fn saisie_informations(&mut self, ui: &mut Ui) {
+        let manquants = self.cycles_manquants();
         let c = &mut self.cfg;
         theme::titre(ui, "Tampon");
         ui.horizontal(|ui| {
@@ -411,13 +432,25 @@ impl App {
         }
         ui.add_space(8.0);
         theme::titre(ui, "Tranches et cycles");
-        theme::aide(ui, "Un document est produit pour chaque tranche cochée.");
+        match manquants.as_slice() {
+            [] => theme::aide(ui, "Un document est produit pour chaque tranche cochée."),
+            [i] => theme::manque(ui, &format!("Renseignez le cycle de la tranche {i}, ou décochez-la.")),
+            l => theme::manque(ui, &format!("Renseignez le cycle des tranches {}, ou décochez-les.", l.iter().map(usize::to_string).collect::<Vec<_>>().join(", "))),
+        }
+        let viser = std::mem::take(&mut e.viser_cycle).then(|| manquants.first().copied()).flatten();
         egui::Grid::new("tranches").num_columns(2).spacing([28.0, 7.0]).show(ui, |ui| {
             for i in 0..10 {
                 ui.horizontal(|ui| {
                     pastille(ui, c.couleurs[i]);
                     ui.checkbox(&mut e.tranches[i], format!("Tranche {i}"));
+                    if manquants.contains(&i) {
+                        theme::bord_rouge(ui);
+                    }
                     let r = ui.add_sized([82.0, 27.0], theme::saisie(&mut c.cycles[i]).char_limit(5).hint_text("cycle"));
+                    if viser == Some(i) {
+                        r.request_focus();
+                        r.scroll_to_me(None);
+                    }
                     if r.changed() {
                         c.cycles[i] = c.cycles[i].to_uppercase();
                         e.tranches[i] |= !c.cycles[i].is_empty();

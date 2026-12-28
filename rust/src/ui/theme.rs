@@ -110,6 +110,20 @@ pub fn aide(ui: &mut Ui, t: &str) {
     ui.add(egui::Label::new(RichText::new(t).size(13.0).color(GRIS)).wrap());
 }
 
+/// Même taille que `aide` : le passage de l'une à l'autre ne décale pas la page.
+pub fn manque(ui: &mut Ui, t: &str) {
+    ui.add(egui::Label::new(RichText::new(t).size(13.0).color(ROUGE)).wrap());
+}
+
+/// Entoure de rouge les champs ajoutés ensuite dans ce cadre, curseur dedans compris.
+pub fn bord_rouge(ui: &mut Ui) {
+    let bord = Stroke::new(1.5_f32, ROUGE);
+    let v = ui.visuals_mut();
+    v.widgets.inactive.bg_stroke = bord;
+    v.widgets.hovered.bg_stroke = bord;
+    v.selection.stroke = bord;
+}
+
 pub fn principal(ui: &mut Ui, t: &str, actif: bool) -> Response {
     if !actif {
         return ui.add_enabled(false, egui::Button::new(t));
