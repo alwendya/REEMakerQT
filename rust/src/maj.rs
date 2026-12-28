@@ -64,6 +64,26 @@ pub fn chercher(preversions: bool) -> Result<Option<MiseAJour>> {
     choisir(&o, crate::VERSION, preversions)
 }
 
+pub enum Recherche {
+    AJour,
+    Trouvee(MiseAJour),
+    /// Rien d'autre qu'une préversion, alors que l'option ne les accepte pas.
+    PreversionIgnoree(MiseAJour),
+}
+
+/// Comme `chercher`, mais signale aussi la préversion que l'option écarte.
+pub fn chercher_tout(preversions: bool) -> Result<Recherche> {
+    let o = reseau::lire(RELEASES, 8 << 20, &mut |_| true).context("GitHub ne répond pas")?;
+    trier(&o, crate::VERSION, preversions)
+}
+
+fn trier(json: &[u8], actuelle: &str, preversions: bool) -> Result<Recherche> {
+    if let Some(m) = choisir(json, actuelle, preversions)? {
+        return Ok(Recherche::Trouvee(m));
+    }
+    Ok(choisir(json, actuelle, true)?.map_or(Recherche::AJour, Recherche::PreversionIgnoree))
+}
+
 /// Garde la release Rust la plus récente, si elle dépasse `actuelle`.
 fn choisir(json: &[u8], actuelle: &str, preversions: bool) -> Result<Option<MiseAJour>> {
     let v: Value = serde_json::from_slice(json).context("réponse de GitHub illisible")?;
@@ -378,6 +398,16 @@ mod tests {
         let l = [r("0-rust-8.0.0", true), r("0-rust-7.3.0", false)];
         assert_eq!(trouver(&l, false).as_deref(), Some("7.3.0"));
         assert_eq!(trouver(&l, true).as_deref(), Some("8.0.0"));
+        // Une préversion écartée est signalée, sauf si une version définitive est à proposer.
+        let tri = |l: &[Value], pre: bool| match trier(&serde_json::to_vec(l).unwrap(), "7.2.0", pre).unwrap() {
+            Recherche::AJour => "à jour".into(),
+            Recherche::Trouvee(m) => m.version,
+            Recherche::PreversionIgnoree(m) => format!("ignorée {}", m.version),
+        };
+        assert_eq!(tri(&l, false), "7.3.0");
+        assert_eq!(tri(&l[..1], false), "ignorée 8.0.0");
+        assert_eq!(tri(&l[..1], true), "8.0.0");
+        assert_eq!(tri(&[r("0-rust-7.1.0", true)], false), "à jour");
         // Sans exe, sans empreinte ou en brouillon : rien à installer.
         let mut sans = r("0-rust-8.0.0", false);
         sans["assets"][0]["digest"] = Value::Null;
