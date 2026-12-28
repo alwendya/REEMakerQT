@@ -71,7 +71,7 @@ ne cherche pas à passer outre : c'est au service informatique d'autoriser le pr
 Les versions 7.2.0 à 7.4.0 ne lisent pas les zip : remplacez leur exe à la main une fois.
 
 Dans les options, vous pouvez couper cette recherche, la lancer à la main ou accepter aussi les
-préversions. Si REEMaker n'a pas le droit d'écrire dans son dossier, il renvoie vers la page de la
+préversions. « Chercher maintenant » signale une préversion même si l'option est décochée. Si REEMaker n'a pas le droit d'écrire dans son dossier, il renvoie vers la page de la
 version. La recherche suit le proxy et les certificats réglés dans Windows.
 
 ## Page de garde PDF à texte dynamique

@@ -1,7 +1,7 @@
 //! Mise à jour : recherche discrète au démarrage, proposition, redémarrage.
 
 use super::{ouvrir, theme, App, Message};
-use crate::maj::{self, MiseAJour};
+use crate::maj::{self, MiseAJour, Recherche};
 use anyhow::{anyhow, Result};
 use eframe::egui::{Context, Ui, ViewportCommand};
 use std::path::{Path, PathBuf};
@@ -80,12 +80,38 @@ impl App {
         }
         self.maj.recherche = None;
         let p = self.cfg.preversions;
-        self.lancer(ctx, "Recherche d'une mise à jour", 1, move |_| maj::chercher(p), |app, _, r| match r {
-            Some(m) => app.proposer_maj(m),
-            None => {
+        self.lancer(ctx, "Recherche d'une mise à jour", 1, move |_| maj::chercher_tout(p), |app, _, r| match r {
+            Recherche::Trouvee(m) => app.proposer_maj(m),
+            Recherche::PreversionIgnoree(m) => {
+                app.maj.disponible = None;
+                app.signaler_preversion(m);
+            }
+            Recherche::AJour => {
                 app.maj.disponible = None;
                 app.informer("REEMaker est à jour", format!("La version {} est la plus récente.", crate::VERSION));
             }
+        });
+    }
+
+    fn signaler_preversion(&mut self, m: MiseAJour) {
+        self.messages.push(Message {
+            titre: "Une préversion est disponible".into(),
+            texte: format!(
+                "La préversion {} est disponible. Vous utilisez la version {}.\n\nREEMaker ne la propose pas, car l'option « Proposer aussi les préversions, encore à l'essai » est décochée. Cochez-la dans les options, ou activez-la ici.",
+                m.version,
+                crate::VERSION
+            ),
+            erreur: false,
+            boutons: vec![
+                (
+                    "Accepter les préversions".into(),
+                    Box::new(move |app, _| {
+                        app.cfg.preversions = true;
+                        app.proposer_maj(m);
+                    }),
+                ),
+                ("Plus tard".into(), Box::new(|_, _| {})),
+            ],
         });
     }
 
