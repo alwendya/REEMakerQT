@@ -1,0 +1,98 @@
+# Compile REEMaker Rust et joint REEMaker.zip à une release existante.
+# Part tout seul à la publication d'un tag 0-rust-x.y.z, ou à la main depuis l'onglet Actions.
+name: REEMaker.zip
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag de la release (vide : la plus récente en 0-rust-)"
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: rust-zip
+
+env:
+  RUST: "1.100.1"
+  CIBLE: x86_64-pc-windows-gnu
+
+jobs:
+  zip:
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.event.release.tag_name, '0-rust-')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: Trouver la release
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          DEMANDE: ${{ github.event.release.tag_name || inputs.tag }}
+        run: |
+          tag="$DEMANDE"
+          if [ -z "$tag" ]; then
+            tag=$(gh release list --limit 100 --exclude-drafts --json tagName --jq '.[].tagName' | grep -E '^0-rust-[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n 1)
+          fi
+          if ! [[ "$tag" =~ ^0-rust-[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Tag inattendu : « $tag ». Il faut 0-rust-x.y.z."
+            exit 1
+          fi
+          fichiers=$(gh release view "$tag" --json assets --jq '.assets[].name')
+          if grep -qx 'REEMaker.zip' <<< "$fichiers"; then
+            echo "::notice::$tag a déjà son REEMaker.zip, rien à faire."
+            echo "faire=non" >> "$GITHUB_OUTPUT"
+          else
+            echo "faire=oui" >> "$GITHUB_OUTPUT"
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@v7
+        if: steps.release.outputs.faire == 'oui'
+        with:
+          ref: refs/tags/${{ steps.release.outputs.tag }}
+          persist-credentials: false
+
+      - name: Contrôler la version
+        if: steps.release.outputs.faire == 'oui'
+        env:
+          TAG: ${{ steps.release.outputs.tag }}
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' rust/Cargo.toml | head -n 1)
+          if [ "0-rust-$version" != "$TAG" ]; then
+            echo "::error::Le tag $TAG ne correspond pas à la version $version de rust/Cargo.toml."
+            exit 1
+          fi
+
+      - name: Installer les outils
+        if: steps.release.outputs.faire == 'oui'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc-mingw-w64-x86-64 g++-mingw-w64-x86-64 zip
+          rustup toolchain install "$RUST" --profile minimal --target "$CIBLE"
+
+      - name: Tester
+        if: steps.release.outputs.faire == 'oui'
+        working-directory: rust
+        run: cargo "+$RUST" test --release --locked
+
+      - name: Compiler
+        if: steps.release.outputs.faire == 'oui'
+        working-directory: rust
+        run: |
+          cargo "+$RUST" build --release --locked --target "$CIBLE"
+          zip -9 -j "$RUNNER_TEMP/REEMaker.zip" "target/$CIBLE/release/REEMaker.exe" LICENCES-TIERS.txt
+          sha256sum "$RUNNER_TEMP/REEMaker.zip"
+
+      - name: Joindre le zip
+        if: steps.release.outputs.faire == 'oui'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ steps.release.outputs.tag }}
+        run: gh release upload "$TAG" "$RUNNER_TEMP/REEMaker.zip"

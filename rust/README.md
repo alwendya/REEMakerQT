@@ -175,11 +175,16 @@ Les tests des modules se lancent avec `cargo test --workspace`. Depuis Linux, av
 
 ### Publier une version
 
-1. Changer `version` dans `Cargo.toml`, compiler, puis créer une release GitHub.
+1. Changer `version` dans `Cargo.toml`, puis créer une release GitHub.
 2. Tag : `0-rust-` suivi de la version, par exemple `0-rust-7.4.1`. Ce préfixe est obligatoire :
    REEMaker Rust ne lit que ces tags, et la version Qt, qui lit le premier tag du dépôt, ne les voit pas.
-3. Joindre `REEMaker.zip`, sous ce nom exact : un zip ordinaire, sans mot de passe, qui contient
-   `REEMaker.exe` et `LICENCES-TIERS.txt`. Le dossier `__MACOSX` qu'ajoute un Mac est ignoré.
+3. L'action GitHub `REEMaker.zip` (`.github/workflows/rust-zip.yml`) teste, compile et joint le zip
+   à la publication. Elle se lance aussi à la main dans l'onglet Actions, et ne remplace jamais un
+   zip déjà joint.
+
+Pour joindre le zip soi-même, lui donner le nom exact `REEMaker.zip` : un zip ordinaire, sans mot de
+passe, qui contient `REEMaker.exe` et `LICENCES-TIERS.txt`. Le dossier `__MACOSX` qu'ajoute un Mac est
+ignoré.
 
 Un `REEMaker.exe` joint seul est accepté aussi, mais le zip passe avant.
 
