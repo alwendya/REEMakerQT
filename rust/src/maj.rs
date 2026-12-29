@@ -15,6 +15,8 @@ const PREFIXE: &str = "0-rust-";
 const ZIP: &str = "REEMaker.zip";
 const EXE: &str = "REEMaker.exe";
 const LICENCES: &str = "LICENCES-TIERS.txt";
+/// Nom sans numéro de version : chaque mise à jour écrase le précédent.
+pub const GUIDE: &str = "REEMaker - Mode d'emploi.pdf";
 const TAILLE_MAX: usize = 300 << 20;
 
 /// `REEMAKER_ESSAI_RELEASES`, lue à la compilation, sert à essayer la mise à jour
@@ -145,10 +147,17 @@ fn extraire(archive: &[u8], nom: &str) -> Result<Vec<u8>> {
     }
 }
 
-/// Télécharge, contrôle et met en place la nouvelle version. Rend l'emplacement de
-/// l'ancienne, qui continue de tourner jusqu'au redémarrage. `suivi` reçoit les octets lus et rend `false`
+#[derive(Debug)]
+pub struct Installation {
+    /// L'ancienne version, qui continue de tourner jusqu'au redémarrage.
+    pub ancien: PathBuf,
+    /// Le mode d'emploi publié n'a pas pu être écrit, sans doute parce que l'actuel est ouvert.
+    pub guide_bloque: bool,
+}
+
+/// Télécharge, contrôle et met en place la nouvelle version. `suivi` reçoit les octets lus et rend `false`
 /// pour abandonner.
-pub fn installer(m: &MiseAJour, exe: &Path, suivi: &mut dyn FnMut(usize) -> bool) -> Result<PathBuf> {
+pub fn installer(m: &MiseAJour, exe: &Path, suivi: &mut dyn FnMut(usize) -> bool) -> Result<Installation> {
     let recu = telecharger(&m.programme, suivi)?;
     let sorti = if m.zip { Some(extraire(&recu, EXE)?) } else { None };
     let o = sorti.as_ref().unwrap_or(&recu);
@@ -159,7 +168,19 @@ pub fn installer(m: &MiseAJour, exe: &Path, suivi: &mut dyn FnMut(usize) -> bool
     if let Some(o) = licences.or_else(|| telecharger(m.licences.as_ref()?, &mut |_| true).ok()) {
         let _ = std::fs::write(exe.with_file_name(LICENCES), o);
     }
-    Ok(ancien)
+    let guide = if m.zip { extraire(&recu, GUIDE).ok() } else { None };
+    let guide_bloque = guide.is_some_and(|o| poser(&exe.with_file_name(GUIDE), &o).is_err());
+    Ok(Installation { ancien, guide_bloque })
+}
+
+/// Écrit à côté puis renomme : une écriture interrompue ne laisse pas de fichier abîmé.
+fn poser(p: &Path, octets: &[u8]) -> std::io::Result<()> {
+    let t = p.with_extension("maj-nouveau");
+    let r = std::fs::write(&t, octets).and_then(|()| renommer(&t, p));
+    if r.is_err() {
+        let _ = std::fs::remove_file(&t);
+    }
+    r
 }
 
 /// `REEMaker.exe` et `suffixe` donnent `REEMaker.suffixe.exe` : le fichier reste
@@ -497,9 +518,10 @@ mod tests {
             let m = choisir(&serde_json::to_vec(&[r]).unwrap(), "7.4.1", false).unwrap().unwrap();
             let fait = installer(&m, &exe, &mut |_| true).map_err(|e| format!("{e:#}"));
             let licences = std::fs::read(d.join(LICENCES)).ok();
-            let retour = fait.map(|ancien| {
+            let retour = fait.map(|i| {
                 let neuf = std::fs::read(&exe).unwrap();
-                retablir(&exe, &ancien).unwrap();
+                retablir(&exe, &i.ancien).unwrap();
+                assert!(!i.guide_bloque);
                 neuf
             });
             assert_eq!(std::fs::read(&exe).unwrap(), b"ancien");
@@ -519,6 +541,36 @@ mod tests {
             let e = essai(cas, z).unwrap_err();
             assert!(e.contains(attendu), "{e}");
         }
+    }
+
+    #[test]
+    fn mode_d_emploi_remplace() {
+        let d = std::env::temp_dir().join(format!("reemaker_guide_{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let exe = d.join("REEMaker.exe");
+        let guide = d.join(GUIDE);
+        let essai = |z: Vec<u8>| {
+            std::fs::write(&exe, b"ancien").unwrap();
+            let r = release("0-rust-7.7.0", false, ZIP, &format!("{}/exe", serveur(z.clone())), &z);
+            let m = choisir(&serde_json::to_vec(&[r]).unwrap(), "7.6.0", false).unwrap().unwrap();
+            installer(&m, &exe, &mut |_| true).unwrap().guide_bloque
+        };
+        let z = |g: &[u8]| crate::zip::tests::archive(&[("REEMaker.exe", b"MZ"), (GUIDE, g)]);
+        // Absent, il est créé ; présent, il est écrasé ; manquant dans le zip, l'actuel reste.
+        assert!(!essai(z(b"%PDF un")));
+        assert_eq!(std::fs::read(&guide).unwrap(), b"%PDF un");
+        assert!(!essai(z(b"%PDF deux")));
+        assert_eq!(std::fs::read(&guide).unwrap(), b"%PDF deux");
+        assert!(!essai(crate::zip::tests::archive(&[("REEMaker.exe", b"MZ")])));
+        assert_eq!(std::fs::read(&guide).unwrap(), b"%PDF deux");
+        assert_eq!(std::fs::read_dir(&d).unwrap().filter(|e| e.as_ref().unwrap().path().extension().is_some_and(|x| x == "pdf")).count(), 1);
+        // Impossible à remplacer : l'exe est quand même à jour, et c'est signalé sans rien laisser traîner.
+        std::fs::remove_file(&guide).unwrap();
+        std::fs::create_dir(&guide).unwrap();
+        assert!(essai(z(b"%PDF trois")));
+        assert_eq!(std::fs::read(&exe).unwrap(), b"MZ");
+        assert!(!d.join("REEMaker - Mode d'emploi.maj-nouveau").exists());
+        std::fs::remove_dir_all(&d).unwrap();
     }
 
     /// Interroge le vrai dépôt : `cargo test depot_reel -- --ignored`.

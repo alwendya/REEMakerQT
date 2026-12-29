@@ -374,7 +374,7 @@ impl App {
         theme::deux_colonnes(ui, |g, d| {
             theme::carte(g, |ui| {
                 ui.set_min_size(ui.available_size());
-                egui::ScrollArea::vertical().show(ui, |ui| self.saisie_informations(ui));
+                egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| self.saisie_informations(ui));
             });
             theme::carte(d, |ui| {
                 ui.set_min_size(ui.available_size());
@@ -871,70 +871,74 @@ impl App {
         theme::deux_colonnes(ui, |g, d| {
             theme::carte(g, |ui| {
                 ui.set_min_size(ui.available_size());
-                theme::titre(ui, "Documents à produire");
-                let e = &mut self.foliotage;
-                let mut n = e.nom_sortie.clone().unwrap_or_else(|| defaut.clone());
-                if champ(ui, "Nom de base", &mut n, 340.0).changed() {
-                    e.nom_sortie = Some(n.clone());
-                }
-                let mut changer = false;
-                ui.horizontal(|ui| {
-                    changer = ui.button("Dossier...").clicked();
-                    ui.add(egui::Label::new(e.dossier.as_ref().map_or("aucun".into(), |d| d.display().to_string())).truncate());
-                });
-                ui.add_space(4.0);
-                for t in &tranches {
+                egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+                    theme::titre(ui, "Documents à produire");
+                    let e = &mut self.foliotage;
+                    let mut n = e.nom_sortie.clone().unwrap_or_else(|| defaut.clone());
+                    if champ(ui, "Nom de base", &mut n, 340.0).changed() {
+                        e.nom_sortie = Some(n.clone());
+                    }
+                    let mut changer = false;
                     ui.horizontal(|ui| {
-                        pastille(ui, t.couleur);
-                        ui.label(nom(&nom_tranche(Path::new(&format!("{}.pdf", nom_valide(&n))), t.numero)));
+                        changer = ui.button("Dossier...").clicked();
+                        ui.add(egui::Label::new(e.dossier.as_ref().map_or("aucun".into(), |d| d.display().to_string())).truncate());
                     });
-                }
-                ui.add_space(8.0);
-                for (etape, m) in manques {
+                    ui.add_space(4.0);
+                    for t in &tranches {
+                        ui.horizontal(|ui| {
+                            pastille(ui, t.couleur);
+                            ui.label(nom(&nom_tranche(Path::new(&format!("{}.pdf", nom_valide(&n))), t.numero)));
+                        });
+                    }
+                    ui.add_space(8.0);
+                    for (etape, m) in manques {
+                        ui.horizontal(|ui| {
+                            ui.colored_label(theme::ROUGE, m);
+                            if ui.link("Corriger").clicked() {
+                                e.etape = *etape;
+                            }
+                        });
+                    }
+                    ui.add_space(6.0);
+                    let pret = manques.is_empty() && e.dossier.is_some() && !nom_valide(&n).is_empty();
                     ui.horizontal(|ui| {
-                        ui.colored_label(theme::ROUGE, m);
-                        if ui.link("Corriger").clicked() {
-                            e.etape = *etape;
+                        if theme::principal(ui, "Générer les documents", pret).clicked() {
+                            lancer = Some(false);
+                        }
+                        if self.cfg.avance && e.garde.source != Source::Aucune && ui.add_enabled(pret, egui::Button::new("Page de garde seule")).clicked() {
+                            lancer = Some(true);
                         }
                     });
-                }
-                ui.add_space(6.0);
-                let pret = manques.is_empty() && e.dossier.is_some() && !nom_valide(&n).is_empty();
-                ui.horizontal(|ui| {
-                    if theme::principal(ui, "Générer les documents", pret).clicked() {
-                        lancer = Some(false);
-                    }
-                    if self.cfg.avance && e.garde.source != Source::Aucune && ui.add_enabled(pret, egui::Button::new("Page de garde seule")).clicked() {
-                        lancer = Some(true);
+                    ui.checkbox(&mut self.cfg.ouvrir_apres, "Ouvrir les documents à la fin");
+                    if changer {
+                        if let Some(p) = self.choisir_dossier("Sortie", "Dossier des documents foliotés") {
+                            self.foliotage.dossier = Some(p);
+                        }
                     }
                 });
-                ui.checkbox(&mut self.cfg.ouvrir_apres, "Ouvrir les documents à la fin");
-                if changer {
-                    if let Some(p) = self.choisir_dossier("Sortie", "Dossier des documents foliotés") {
-                        self.foliotage.dossier = Some(p);
-                    }
-                }
             });
             theme::carte(d, |ui| {
                 ui.set_min_size(ui.available_size());
-                if self.foliotage.resultat.is_empty() {
-                    self.recapitulatif(ui);
-                } else {
-                    ui.label(theme::gras("Documents produits", 16.0).color(theme::VERT));
-                    for p in &self.foliotage.resultat {
-                        ui.horizontal(|ui| {
-                            if ui.button("Ouvrir").clicked() {
-                                ouvrir(p);
+                egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+                    if self.foliotage.resultat.is_empty() {
+                        self.recapitulatif(ui);
+                    } else {
+                        ui.label(theme::gras("Documents produits", 16.0).color(theme::VERT));
+                        for p in &self.foliotage.resultat {
+                            ui.horizontal(|ui| {
+                                if ui.button("Ouvrir").clicked() {
+                                    ouvrir(p);
+                                }
+                                ui.add(egui::Label::new(nom(p)).truncate());
+                            });
+                        }
+                        if ui.button("Ouvrir le dossier").clicked() {
+                            if let Some(d) = self.foliotage.resultat[0].parent() {
+                                ouvrir(d);
                             }
-                            ui.add(egui::Label::new(nom(p)).truncate());
-                        });
-                    }
-                    if ui.button("Ouvrir le dossier").clicked() {
-                        if let Some(d) = self.foliotage.resultat[0].parent() {
-                            ouvrir(d);
                         }
                     }
-                }
+                });
             });
         });
         if let Some(seule) = lancer {

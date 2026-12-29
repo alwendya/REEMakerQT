@@ -14,6 +14,8 @@ pub struct Etat {
     recherche: Option<Receiver<Result<Option<MiseAJour>>>>,
     disponible: Option<MiseAJour>,
     installee: bool,
+    /// Le mode d'emploi, sans doute ouvert, n'a pas pu être remplacé.
+    guide_bloque: bool,
     /// Ancienne version mise de côté, à remettre si la nouvelle ne démarre pas.
     ancien: Option<PathBuf>,
     /// Exe à lancer une fois la fenêtre fermée.
@@ -140,8 +142,9 @@ impl App {
         self.lancer(ctx, &titre, m.mo(), move |s| {
             // Si l'ancienne version n'a pas pu être remise, l'erreur dit où la trouver.
             maj::installer(&m, &exe, &mut |n| s.avancer(n >> 20)).map_err(|e| if exe.exists() { anyhow!("{e:#}.\n\nLa version actuelle reste en place. {BLOCAGE}") } else { anyhow!("{e:#}.\n\n{BLOCAGE}") })
-        }, |app, _, ancien| {
-            app.maj.ancien = Some(ancien);
+        }, |app, _, i| {
+            app.maj.ancien = Some(i.ancien);
+            app.maj.guide_bloque = i.guide_bloque;
             app.maj.disponible = None;
             app.maj.installee = true;
             app.proposer_redemarrage();
@@ -149,9 +152,13 @@ impl App {
     }
 
     fn proposer_redemarrage(&mut self) {
+        let mut texte = String::from("La nouvelle version servira au prochain démarrage de REEMaker. Redémarrer maintenant efface la saisie en cours, mais garde vos réglages.");
+        if self.maj.guide_bloque {
+            texte += &format!("\n\nLe fichier « {} » n'a pas pu être remplacé, sans doute parce qu'il est ouvert : c'est encore l'ancien. Le nouveau se trouve dans le zip, sur la page de la version.", maj::GUIDE);
+        }
         self.messages.push(Message {
             titre: "Mise à jour installée".into(),
-            texte: "La nouvelle version servira au prochain démarrage de REEMaker. Redémarrer maintenant efface la saisie en cours, mais garde vos réglages.".into(),
+            texte,
             erreur: false,
             boutons: vec![
                 (
