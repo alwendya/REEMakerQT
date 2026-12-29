@@ -245,7 +245,7 @@ impl App {
         egui::SidePanel::right("proprietes").exact_width(large * 0.3).resizable(false).show_separator_line(false).frame(egui::Frame::new()).show_inside(ui, |ui| {
             theme::carte(ui, |ui| {
                 ui.set_min_size(ui.available_size());
-                egui::ScrollArea::vertical().show(ui, |ui| self.proprietes(ui));
+                egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| self.proprietes(ui));
             })
         });
         egui::CentralPanel::default().frame(egui::Frame::new().inner_margin(egui::Margin::symmetric(8, 0))).show_inside(ui, |ui| theme::carte(ui, |ui| {

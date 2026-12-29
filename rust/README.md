@@ -63,12 +63,15 @@ pas pris en charge.
 
 Au premier démarrage de la journée, REEMaker cherche sur GitHub une version Rust plus récente. Sans réseau, il continue
 sans rien dire. Si vous acceptez la mise à jour, il télécharge `REEMaker.zip`, contrôle son empreinte
-SHA-256, en sort l'exe, le met à la place de l'ancien et propose de redémarrer. Les réglages et les modèles ne
+SHA-256, en sort l'exe, le met à la place de l'ancien et propose de redémarrer. Le mode d'emploi,
+`REEMaker - Mode d'emploi.pdf`, est remplacé en même temps : son nom ne change pas d'une version à l'autre. Les réglages et les modèles ne
 bougent pas. En cas d'échec, l'ancienne version reste en place ou y est remise.
 
 Si un logiciel de sécurité ou le réseau bloque le téléchargement ou le nouvel exe, REEMaker le dit et
 ne cherche pas à passer outre : c'est au service informatique d'autoriser le programme.
 Les versions 7.2.0 à 7.4.0 ne lisent pas les zip : remplacez leur exe à la main une fois.
+Les versions 7.4.1 à 7.5.2 se mettent à jour, mais laissent le mode d'emploi dans le zip : il
+arrive tout seul à partir de la mise à jour qui suit la 7.6.0.
 
 Dans les options, vous pouvez couper cette recherche, la lancer à la main ou accepter aussi les
 préversions. « Chercher maintenant » signale une préversion même si l'option est décochée. Si REEMaker n'a pas le droit d'écrire dans son dossier, il renvoie vers la page de la
@@ -175,7 +178,8 @@ Les tests des modules se lancent avec `cargo test --workspace`. Depuis Linux, av
 
 ### Publier une version
 
-1. Changer `version` dans `Cargo.toml`, puis créer une release GitHub.
+1. Changer `version` dans `Cargo.toml`, mettre à jour `REEMaker - Mode d'emploi.pdf` dans `rust/`
+   sans changer son nom, puis créer une release GitHub.
 2. Tag : `0-rust-` suivi de la version, par exemple `0-rust-7.4.1`. Ce préfixe est obligatoire :
    REEMaker Rust ne lit que ces tags, et la version Qt, qui lit le premier tag du dépôt, ne les voit pas.
 3. L'action GitHub `REEMaker.zip` (`.github/workflows/rust-zip.yml`) teste, compile et joint le zip
@@ -183,7 +187,7 @@ Les tests des modules se lancent avec `cargo test --workspace`. Depuis Linux, av
    zip déjà joint.
 
 Pour joindre le zip soi-même, lui donner le nom exact `REEMaker.zip` : un zip ordinaire, sans mot de
-passe, qui contient `REEMaker.exe` et `LICENCES-TIERS.txt`. Le dossier `__MACOSX` qu'ajoute un Mac est
+passe, qui contient `REEMaker.exe`, `LICENCES-TIERS.txt` et `REEMaker - Mode d'emploi.pdf`. Le dossier `__MACOSX` qu'ajoute un Mac est
 ignoré.
 
 Un `REEMaker.exe` joint seul est accepté aussi, mais le zip passe avant.

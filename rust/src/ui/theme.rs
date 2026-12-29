@@ -12,6 +12,7 @@ pub const ROUGE: Color32 = Color32::from_rgb(185, 28, 28);
 pub const VERT: Color32 = Color32::from_rgb(22, 120, 60);
 const FOND: Color32 = Color32::from_rgb(243, 245, 248);
 const BORD: Color32 = Color32::from_rgb(214, 219, 227);
+const RAIL: Color32 = Color32::from_rgb(221, 226, 234);
 const DOUX: Color32 = Color32::from_rgb(224, 234, 246);
 
 pub fn appliquer(ctx: &Context) {
@@ -40,11 +41,14 @@ pub fn appliquer(ctx: &Context) {
         s.spacing.text_edit_width = 220.0;
         s.spacing.window_margin = Margin::same(16);
         s.spacing.menu_margin = Margin::same(8);
-        s.spacing.scroll = egui::style::ScrollStyle::solid();
+        // Par défaut, la poignée prend le fond des boutons : blanche sur blanc, elle ne se voyait qu'au survol.
+        s.spacing.scroll = egui::style::ScrollStyle { bar_width: 12.0, handle_min_length: 32.0, foreground_color: true, ..egui::style::ScrollStyle::solid() };
         let v = &mut s.visuals;
         v.panel_fill = FOND;
         v.window_fill = Color32::WHITE;
-        v.extreme_bg_color = Color32::WHITE;
+        v.text_edit_bg_color = Some(Color32::WHITE);
+        // Rail des ascenseurs.
+        v.extreme_bg_color = RAIL;
         v.selection.bg_fill = Color32::from_rgb(181, 208, 240);
         v.selection.stroke = Stroke::new(1.0_f32, BLEU);
         v.hyperlink_color = BLEU;

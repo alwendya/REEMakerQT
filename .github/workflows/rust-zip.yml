@@ -21,6 +21,7 @@ concurrency:
 env:
   RUST: "1.100.1"
   CIBLE: x86_64-pc-windows-gnu
+  GUIDE: "REEMaker - Mode d'emploi.pdf"
 
 jobs:
   zip:
@@ -58,7 +59,7 @@ jobs:
           ref: refs/tags/${{ steps.release.outputs.tag }}
           persist-credentials: false
 
-      - name: Contrôler la version
+      - name: Contrôler la version et le mode d'emploi
         if: steps.release.outputs.faire == 'oui'
         env:
           TAG: ${{ steps.release.outputs.tag }}
@@ -66,6 +67,10 @@ jobs:
           version=$(sed -n 's/^version = "\(.*\)"$/\1/p' rust/Cargo.toml | head -n 1)
           if [ "0-rust-$version" != "$TAG" ]; then
             echo "::error::Le tag $TAG ne correspond pas à la version $version de rust/Cargo.toml."
+            exit 1
+          fi
+          if [ "$(head -c 5 "rust/$GUIDE")" != "%PDF-" ]; then
+            echo "::error::rust/$GUIDE manque ou n'est pas un PDF."
             exit 1
           fi
 
@@ -86,7 +91,8 @@ jobs:
         working-directory: rust
         run: |
           cargo "+$RUST" build --release --locked --target "$CIBLE"
-          zip -9 -j "$RUNNER_TEMP/REEMaker.zip" "target/$CIBLE/release/REEMaker.exe" LICENCES-TIERS.txt
+          zip -9 -j "$RUNNER_TEMP/REEMaker.zip" "target/$CIBLE/release/REEMaker.exe" LICENCES-TIERS.txt "$GUIDE"
+          unzip -l "$RUNNER_TEMP/REEMaker.zip"
           sha256sum "$RUNNER_TEMP/REEMaker.zip"
 
       - name: Joindre le zip
