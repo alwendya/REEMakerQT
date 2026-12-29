@@ -147,6 +147,7 @@ fn extraire(archive: &[u8], nom: &str) -> Result<Vec<u8>> {
     }
 }
 
+#[derive(Debug)]
 pub struct Installation {
     /// L'ancienne version, qui continue de tourner jusqu'au redémarrage.
     pub ancien: PathBuf,
